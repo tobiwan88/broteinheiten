@@ -170,19 +170,31 @@ test('4. Fullscreen-Live-Kamera, Live-Pills & Labor-Panel (Spans & Cache)', asyn
       })
       .toBeGreaterThan(0);
 
-    // Live-Erkennung läuft standardmäßig und rendert max. 3 ruhige Glas-Pills ohne %
+    // Live-Erkennung läuft standardmäßig und rendert entweder max. 3 ruhige Glas-Pills ohne %
+    // oder bei Nicht-Essen (Fake-Webcam-Testbild) den ruhigen Hinweis „Essen in den Rahmen halten“
     const livePills = page.locator('.live-pill');
-    await expect(livePills).toHaveCount(3, { timeout: 150_000 });
-    await expect(livePills.first()).toContainText(/~\d+,\d+\s*(BE|KE)/);
-    await expect(livePills.first()).not.toContainText('%');
+    const liveHint = page.locator('.live-hint');
+    await expect(livePills.first().or(liveHint)).toBeVisible({ timeout: 150_000 });
+
+    if (await liveHint.isVisible()) {
+      await expect(liveHint).toContainText('Essen in den Rahmen halten');
+      await expect(liveHint).not.toContainText('%');
+      await expect(livePills).toHaveCount(0);
+    } else {
+      await expect(livePills).toHaveCount(3);
+      await expect(livePills.first()).toContainText(/~\d+,\d+\s*(BE|KE)/);
+      await expect(livePills.first()).not.toContainText('%');
+    }
     await expect(page.locator('.live-status')).toHaveCount(0);
 
     // Etikett/Barcode-Scan im BottomDock auslösen
     await page.getByRole('button', { name: /Etikett oder Barcode scannen/ }).click();
 
-    // Warten bis Analyse abgeschlossen ist (entweder Vision-Kandidaten oder OCR)
+    // Warten bis Analyse abgeschlossen ist (Vision-Kandidaten, Non-Food-Hinweis oder OCR)
     await expect(
-      page.getByRole('heading', { name: /Was ist das\?|Nährwerte erkannt|Tabelle nicht eindeutig/ })
+      page.getByRole('heading', {
+        name: /Was ist das\?|Kein Lebensmittel erkannt|Nährwerte erkannt|Tabelle nicht eindeutig/,
+      })
     ).toBeVisible({ timeout: 150_000 });
 
     // Sheet schließen, um Labor-Button in TopOverlay zu öffnen

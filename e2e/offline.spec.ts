@@ -532,7 +532,7 @@ test('4. Offline Nicht-Essen / „Zeug“ (nonfood-mug.jpg & nonfood-desk-mug.pn
 	for (const fixtureName of ['nonfood-mug.jpg', 'nonfood-desk-mug.png'] as const) {
 		await uploadFixture(page, path.join(OFFLINE_FIXTURES_DIR, fixtureName));
 		await expect(
-			page.getByRole('heading', { name: /Was ist das\?|Nicht erkannt|Vorschläge/ })
+			page.getByRole('heading', { name: 'Kein Lebensmittel erkannt' })
 		).toBeVisible({ timeout: 60_000 });
 
 		const sheet = page.locator('.bs-docked');

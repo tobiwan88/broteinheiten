@@ -196,4 +196,93 @@ describe('parseNutritionText', () => {
     expect(result.warnings.length).toBeGreaterThan(0);
     expect(result.warnings.some((w) => w.includes('nicht sicher erkannt'))).toBe(true);
   });
+
+  it('never turns pure OCR letters (O, l, I, |) into phantom 0 or 1 values', () => {
+    const tucLike = parseNutritionText(`
+      Nährwertangaben pro 100 g
+      Energie Ol kcal
+      Portion O g
+      Kohlenhydrate Og
+      davon Zucker l g
+    `);
+    expect(tucLike.khPer100g).toBeUndefined();
+    expect(tucLike.sugarPer100g).toBeUndefined();
+    expect(tucLike.kcalPer100g).toBeUndefined();
+    expect(tucLike.servingGrams).toBeUndefined();
+    expect(tucLike.warnings.some((w) => w.includes('nicht sicher erkannt'))).toBe(true);
+
+    const kokosLike = parseNutritionText(`
+      pro / pour / na 100ml
+      Kohlenhydrate / Glucides / Ogljikovi hidrati |
+      I
+    `);
+    expect(kokosLike.khPer100g).toBeUndefined();
+    expect(kokosLike.isLiquid).toBe(true);
+    expect(kokosLike.warnings.some((w) => w.includes('nicht sicher erkannt'))).toBe(true);
+  });
+
+  it('rejects ambiguous multi-column lines with garbage text before the first number', () => {
+    const mandelnLike = parseNutritionText(`
+      Nährwerte
+      /100g | /Portion 30g RI
+      Fett 53,3 g 16,0 g 23%
+      Kohlenhydrate q ‘he 1,49 1%
+      davon Zucker 4 ke 4
+    `);
+    expect(mandelnLike.khPer100g).toBeUndefined();
+    expect(mandelnLike.warnings.some((w) => w.includes('nicht sicher erkannt'))).toBe(true);
+
+    // Multi-column line where misread 100g token ("Og") precedes Portion column ("5g")
+    const skippedZeroCol = parseNutritionText(`
+      pour 100 ml | par portion de 200ml %AR
+      Glucides Og 5g 2%
+    `);
+    expect(skippedZeroCol.khPer100g).toBeUndefined();
+    expect(skippedZeroCol.isLiquid).toBe(true);
+
+    // Clean punctuation noise "=)" and unit marker "(g)" on multi-column tables still parse
+    const nutellaLike = parseNutritionText(`
+      Nährwerte je 100g Portion
+      Kohlenhydrate =) 57,5 86 3
+    `);
+    expect(nutellaLike.khPer100g).toBe(57.5);
+
+    const unitMarkerTable = parseNutritionText(`
+      Nährwerte pro 100g je Stück %
+      Kohlenhydrate (g) 64,0 8,8 3 2
+    `);
+    expect(unitMarkerTable.khPer100g).toBe(64);
+  });
+
+  it('parses multilingual EU carb labels and strips synonym chains cleanly', () => {
+    const euTable = parseNutritionText(`
+      Voedingswaarde / Valeurs nutritionnelles moyennes
+      pro 100g | pro 20g %RI
+      Koolhydraten / Glucides 32,0 g 6,4 g 2%
+    `);
+    expect(euTable.khPer100g).toBe(32);
+
+    const longChain = parseNutritionText(`
+      pro / pour / na 100 ml
+      Kohlenhydrate / Glucides / Ogljikovi hidrati / Carboidrati / Hidratos de carbono / Węglowodany: 2,7 g
+    `);
+    expect(longChain.khPer100g).toBe(2.7);
+    expect(longChain.isLiquid).toBe(true);
+
+    const plAscii = parseNutritionText(`
+      Weglowodany 41,5 g
+    `);
+    expect(plAscii.khPer100g).toBe(41.5);
+  });
+
+  it('detects 100 ml liquids even with OCR typos (100 mI, 100m1, 100 m|)', () => {
+    for (const header of ['pro 100 mI', 'pro 100m1', 'pro 100 m|']) {
+      const result = parseNutritionText(`
+        Nährwerte ${header}
+        Kohlenhydrate 8,5 g
+      `);
+      expect(result.isLiquid).toBe(true);
+      expect(result.khPer100g).toBe(8.5);
+    }
+  });
 });

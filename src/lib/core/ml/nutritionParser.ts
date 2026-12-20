@@ -14,6 +14,10 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function hasRealDigit(token: string): boolean {
+  return /[0-9]/.test(token);
+}
+
 /**
  * Normalisiert typische OCR-Fehler innerhalb numerischer Ausdrücke:
  * O/o -> 0, l/I/| -> 1, Komma -> Punkt, q -> g nach Zahlen.
@@ -28,6 +32,8 @@ function normalizeNumericToken(raw: string): string {
 
 /**
  * Extrahiert alle Gramm-Angaben (inkl. OCR-Fehler 'q' statt 'g') aus einem Textabschnitt.
+ * Ein Token muss vor der OCR-Normalisierung mindestens eine echte Ziffer [0-9] enthalten,
+ * damit reine Buchstaben (O, l, I, |) nie als 0 oder 1 fehlinterpretiert werden.
  */
 function extractGramValues(text: string): number[] {
   const results: number[] = [];
@@ -41,7 +47,7 @@ function extractGramValues(text: string): number[] {
   let match: RegExpExecArray | null;
   while ((match = explicitRegex.exec(text)) !== null) {
     const token = match[1];
-    if (!token) continue;
+    if (!token || !hasRealDigit(token)) continue;
     const normalized = normalizeNumericToken(token);
     const num = Number.parseFloat(normalized);
     if (Number.isFinite(num) && num >= 0) {
@@ -54,14 +60,13 @@ function extractGramValues(text: string): number[] {
   // Fallback: allow unitless numbers (e.g. "Kohlenhydrate 52,4" when OCR dropped 'g')
   while ((match = regex.exec(text)) !== null) {
     const token = match[1];
-    if (!token) continue;
+    if (!token || !hasRealDigit(token)) continue;
     // Skip obvious percentages like "15%"
     const afterIdx = match.index + match[0].length;
     const afterChar = text.slice(afterIdx, afterIdx + 2).trim();
     if (afterChar.startsWith('%')) continue;
     // Avoid grabbing "100" from "100 g" labels if already stripped
     const normalized = normalizeNumericToken(token);
-    if (!/[0-9]/.test(normalized)) continue;
     const num = Number.parseFloat(normalized);
     if (Number.isFinite(num) && num >= 0 && num <= 100) {
       results.push(round1(num));
@@ -73,16 +78,16 @@ function extractGramValues(text: string): number[] {
 
 function stripHeaderUnits(segment: string): string {
   return segment
-    .replace(/\bpro\s*100\s*[gq](?:\s*\/\s*ml)?/gi, ' ')
-    .replace(/\bper\s*100\s*(?:[gq]|ml)\b/gi, ' ')
+    .replace(/\bpro\s*100\s*(?:[gq]|m[lI1|])(?:\s*\/\s*m[lI1|])?/gi, ' ')
+    .replace(/\bper\s*100\s*(?:[gq]|m[lI1|])\b/gi, ' ')
     .replace(/на\s*100\s*(?:г|гр\.?|мл)(?![a-zA-Zа-яА-ЯёЁ])/gi, ' ')
-    .replace(/\b100\s*(?:[gqг]|гр\.?|ml|мл)(?![a-zA-Zа-яА-ЯёЁ])/gi, ' ')
+    .replace(/\b100\s*(?:[gqг]|гр\.?|m[lI1|]|мл)(?![a-zA-Zа-яА-ЯёЁ])/gi, ' ')
     .replace(/\b[0-9]{1,3}\s*%/g, ' ');
 }
 
 function isLikelyValueOnlyLine(line: string): boolean {
   const cleaned = line.trim();
-  if (!cleaned) return false;
+  if (!cleaned || !hasRealDigit(cleaned)) return false;
   return /^(?:<\s*)?[0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?\s*(?:[gqг]|гр\.?)?$/i.test(cleaned);
 }
 
@@ -91,7 +96,7 @@ function extractKcalFromLine(line: string): number | undefined {
   const kcalMatch = line.match(
     /([0-9OoIl|]{1,4}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:kcal|ккал)(?![a-zA-Zа-яА-ЯёЁ])/i
   );
-  if (kcalMatch?.[1]) {
+  if (kcalMatch?.[1] && hasRealDigit(kcalMatch[1])) {
     const val = Number.parseFloat(normalizeNumericToken(kcalMatch[1]));
     if (Number.isFinite(val) && val >= 0 && val <= 950) {
       return Math.round(val);
@@ -102,7 +107,7 @@ function extractKcalFromLine(line: string): number | undefined {
   const kjMatch = line.match(
     /([0-9OoIl|]{2,4}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:k[Jj]|кДж)(?![a-zA-Zа-яА-ЯёЁ])/
   );
-  if (kjMatch?.[1]) {
+  if (kjMatch?.[1] && hasRealDigit(kjMatch[1])) {
     const kj = Number.parseFloat(normalizeNumericToken(kjMatch[1]));
     if (Number.isFinite(kj) && kj > 0 && kj <= 4000) {
       return Math.round(kj / 4.184);
@@ -115,23 +120,23 @@ function extractKcalFromLine(line: string): number | undefined {
 function extractServingGrams(lines: string[]): number | undefined {
   const patterns: RegExp[] = [
     // e.g. "Portion (30 g)", "pro Portion: 25g", "Portionsgröße 40 g"
-    /porti[o0]n(?:sgr[öo]ße|sgr[öo]sse)?[^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|ml)\b/i,
+    /porti[o0]n(?:sgr[öo]ße|sgr[öo]sse)?[^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|m[lI1|])\b/i,
     // e.g. "Порция (40 г)", "на порцию 35 г"
-    /(?:на\s+)?порци[яию][^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|ml|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
+    /(?:на\s+)?порци[яию][^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|m[lI1|]|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
     // e.g. "Serving size: 30 g", "per 25g serving"
-    /serving(?:\s*size)?[^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|ml)\b/i,
-    /\b(?:per|pro)\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|ml)\s*(?:serving|porti[o0]n)\b/i,
+    /serving(?:\s*size)?[^0-9OoIl|]{0,20}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|m[lI1|])\b/i,
+    /\b(?:per|pro)\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq]|m[lI1|])\s*(?:serving|porti[o0]n)\b/i,
     // e.g. "1 Riegel = 25 g", "1 Stück (15 g)", "1 шт. = 50 г"
-    /\b1\s*(?:riegel|st[üu]ck|scheibe|becher|packung|t[üu]te|keks|bar|piece|slice|шт\.?|штук[аи]?)\s*(?:=|ca\.?|\()?\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|ml|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
+    /\b1\s*(?:riegel|st[üu]ck|scheibe|becher|packung|t[üu]te|keks|bar|piece|slice|шт\.?|штук[аи]?)\s*(?:=|ca\.?|\()?\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|m[lI1|]|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
     // Column header like "pro 30 g", "per 40g", "на 30 г" (not 100g)
-    /(?:^|\s)(?:pro|per|на)\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|ml|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
+    /(?:^|\s)(?:pro|per|на)\s*([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?|m[lI1|]|мл)(?![a-zA-Zа-яА-ЯёЁ])/i,
   ];
 
   for (const line of lines) {
     for (const pattern of patterns) {
       const match = line.match(pattern);
       const token = match?.[1];
-      if (!token) continue;
+      if (!token || !hasRealDigit(token)) continue;
       const grams = Number.parseFloat(normalizeNumericToken(token));
       if (Number.isFinite(grams) && grams > 0 && grams !== 100 && grams <= 1000) {
         return round1(grams);
@@ -141,8 +146,28 @@ function extractServingGrams(lines: string[]): number | undefined {
   return undefined;
 }
 
-const CARB_LABEL_REGEX =
-  /(?:k[o0]hlenhydrate?|k[o0]h1enhydrate?|carb[o0]hydrates?|total\s+carb(?:s|ohydrates?)?|углев[оo0]д(?:ы|[оo0]в|а)?|\bkh\b)/i;
+const CARB_LABEL_SYNONYMS = [
+  'k[o0]hlenhydrate?',
+  'k[o0]h1enhydrate?',
+  'carb[o0]hydrates?',
+  'total\\s+carb(?:s|ohydrates?)?',
+  'glucides?',
+  'k[o0][o0]lhydraten',
+  'hidratos\\s+de\\s+carbono',
+  'carb[o0]idrati',
+  'ogljikovi\\s+hidrati',
+  'w[eę]glowodany',
+  'углев[оo0]д(?:ы|[оo0]в|а)?',
+  '\\bkh\\b',
+];
+
+const CARB_LABEL_REGEX = new RegExp(`(?:${CARB_LABEL_SYNONYMS.join('|')})`, 'i');
+const CARB_SYNONYM_CHAIN_REGEX = new RegExp(
+  `^(?:[\\s/,;:\\-–•·|]+(?:${CARB_LABEL_SYNONYMS.join('|')}))+`,
+  'i'
+);
+const MULTI_COLUMN_TABLE_REGEX =
+  /(?:porti[o0]n|serving|%\s*(?:ri|ar|nrv|vnr)|\b(?:ri|ar|nrv|vnr)\b|(?:je|pro|per)\s*st[üu]ck)/i;
 const SUGAR_LABEL_REGEX =
   /(?:dav[o0]n\s*zucker|of\s*which\s*sugars?|в\s*т(?:[оo0]м)?\.?\s*ч(?:исле)?\.?\s*сахар(?:а|[оo0]в)?|\bzucker\b|\bsugars?\b|сахар(?:а|[оo0]в)?)/i;
 const FIBER_LABEL_REGEX =
@@ -150,8 +175,32 @@ const FIBER_LABEL_REGEX =
 const ENERGY_LABEL_REGEX =
   /(?:energie|brennwert|energy|calories|kcal|энергетическ(?:ая|ой)\s*ценност[ьи]|калорийност[ьи]|ккал|кдж)/i;
 
+function stripLeadingCarbSynonyms(segment: string): string {
+  return segment.replace(CARB_SYNONYM_CHAIN_REGEX, ' ');
+}
+
+function findFirstGramTokenIndex(text: string): number {
+  const tokenRegex = /(?:<\s*)?([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match[1] && hasRealDigit(match[1])) {
+      return match.index;
+    }
+  }
+  return -1;
+}
+
+function hasGarbageGapBeforeFirstValue(remainder: string): boolean {
+  const firstIdx = findFirstGramTokenIndex(remainder);
+  if (firstIdx <= 0) return false;
+  const gap = remainder.slice(0, firstIdx);
+  // Allow parenthesized unit indicators like "(g)", "(gr.)", "(г)"
+  const cleanedGap = gap.replace(/\(\s*(?:[gq]|gr\.?|г|гр\.?)\s*\)/gi, ' ');
+  return /[a-zA-Zа-яА-ЯёЁ]/.test(cleanedGap);
+}
+
 /**
- * Deterministischer Parser für deutsche, englische & kyrillische/russische Nährwerttabellen (OCR-fehlertolerant).
+ * Deterministischer Parser für deutsche, EU-mehrsprachige, englische & kyrillische/russische Nährwerttabellen (OCR-fehlertolerant).
  */
 export function parseNutritionText(rawText: string): ParsedNutrition {
   const lines = rawText
@@ -168,20 +217,33 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
   let fiberPer100g: number | undefined;
   let kcalPer100g: number | undefined;
 
-  const isLiquid = /\b100\s*(?:ml|мл)(?![a-zA-Zа-яА-ЯёЁ])/i.test(rawText);
+  const isLiquid = /\b100\s*(?:m[lI1|]|мл)(?![a-zA-Zа-яА-ЯёЁ])/i.test(rawText);
+  const hasTableMultiColumn = MULTI_COLUMN_TABLE_REGEX.test(rawText);
   const servingGrams = extractServingGrams(lines);
 
   const getValuesAfterLabel = (
     lineIdx: number,
     labelMatchEnd: number,
-    endLimit?: number
+    endLimit?: number,
+    options?: { stripCarbSynonyms?: boolean; guardMultiColumnGap?: boolean }
   ): number[] => {
     const currentLine = lines[lineIdx] ?? '';
     const sliced =
       endLimit !== undefined
         ? currentLine.slice(labelMatchEnd, endLimit)
         : currentLine.slice(labelMatchEnd);
-    const remainder = stripHeaderUnits(sliced);
+    let remainder = stripHeaderUnits(sliced);
+    if (options?.stripCarbSynonyms) {
+      remainder = stripLeadingCarbSynonyms(remainder);
+    }
+
+    if (options?.guardMultiColumnGap) {
+      const lineHasPercent = /(?:[0-9Il|]\s*%)/.test(currentLine);
+      if ((hasTableMultiColumn || lineHasPercent) && hasGarbageGapBeforeFirstValue(remainder)) {
+        return [];
+      }
+    }
+
     let values = extractGramValues(remainder);
 
     // Handle split OCR lines: label on line i, value on line i+1
@@ -203,7 +265,10 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
       const carbMatch = CARB_LABEL_REGEX.exec(line);
       if (carbMatch && (!sugarMatchOnLine || carbMatch.index < sugarMatchOnLine.index)) {
         const endLimit = sugarMatchOnLine ? sugarMatchOnLine.index : undefined;
-        const values = getValuesAfterLabel(i, carbMatch.index + carbMatch[0].length, endLimit);
+        const values = getValuesAfterLabel(i, carbMatch.index + carbMatch[0].length, endLimit, {
+          stripCarbSynonyms: true,
+          guardMultiColumnGap: true,
+        });
         const first = values[0];
         if (first !== undefined) {
           if (first <= 100) {
@@ -268,7 +333,7 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
     const inlineSugar = rawText.match(
       /(?:dav[o0]n\s*zucker|of\s*which\s*sugars?|в\s*т(?:[оo0]м)?\.?\s*ч(?:исле)?\.?\s*сахар(?:а|[оo0]в)?|сахар(?:а|[оo0]в)?)[^0-9OoIl|]{0,12}([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?)(?![a-zA-Zа-яА-ЯёЁ])/i
     );
-    if (inlineSugar?.[1]) {
+    if (inlineSugar?.[1] && hasRealDigit(inlineSugar[1])) {
       const val = Number.parseFloat(normalizeNumericToken(inlineSugar[1]));
       if (Number.isFinite(val) && val >= 0 && val <= 100) {
         sugarPer100g = round1(val);

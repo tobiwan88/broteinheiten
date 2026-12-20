@@ -9,6 +9,7 @@
 		formatDecimalDe,
 	} from '#lib/core/be/calculator.ts';
 	import { FOOD_CATEGORY_LABELS, FOOD_MAP } from '#lib/core/catalog/foods.ts';
+	import { isLikelyFood } from '#lib/core/ml/vision.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { ConfirmationSubject, FoodItem, VisionCandidate } from '#lib/types/index.ts';
@@ -26,16 +27,25 @@
 	let { onPickFood, onConfirmNutrition, onOpenBrowse, onClose }: Props = $props();
 
 	let showMoreVision = $state(false);
+	let forceShowSuggestions = $state(false);
 	let rawOcrOpen = $state(false);
 	let editedKhText = $state('');
 
 	let unitMode = $derived(settingsStore.unitMode);
 	let result = $derived(sessionStore.result);
 	let visionCandidates = $derived(result?.vision ?? []);
+	let isLowConfidenceNonFood = $derived(
+		result?.route === 'food' && visionCandidates.length > 0 && !isLikelyFood(visionCandidates)
+	);
 	let visibleCandidates = $derived(
 		showMoreVision ? visionCandidates.slice(0, 5) : visionCandidates.slice(0, 3)
 	);
 	let topCandidate = $derived(visionCandidates[0] ?? null);
+
+	$effect(() => {
+		void result;
+		forceShowSuggestions = false;
+	});
 
 	let barcode = $derived(result?.barcode);
 	let ocr = $derived(result?.ocr);
@@ -86,7 +96,9 @@
 	let sheetTitle = $derived.by(() => {
 		if (sessionStore.analyzing) return 'Wird erkannt…';
 		if (sessionStore.error) return 'Nicht erkannt';
-		if (result?.route === 'food') return 'Was ist das?';
+		if (result?.route === 'food') {
+			return isLowConfidenceNonFood ? 'Kein Lebensmittel erkannt' : 'Was ist das?';
+		}
 		if (isNutritionResult) {
 			if (result?.route === 'barcode' && barcode?.productName) {
 				return barcode.productName;
@@ -204,59 +216,78 @@
 			</div>
 		</div>
 	{:else if result?.route === 'food'}
-		<div class="candidate-list">
-			{#each visibleCandidateRows as row (row.candidate.foodId)}
+		{#if isLowConfidenceNonFood && !forceShowSuggestions}
+			<div class="nonfood-box">
+				<p class="nonfood-text">
+					Kein Lebensmittel klar erkannt. Halte das Essen näher in die Mitte oder wähle es direkt über Suche / BLS.
+				</p>
+				<button type="button" class="primary-cta" onclick={() => onOpenBrowse('all')}>
+					<Search size={17} />
+					<span>Suche / BLS öffnen</span>
+				</button>
 				<button
 					type="button"
-					class="candidate-card"
-					onclick={() => selectCandidate(row.candidate)}
+					class="nonfood-override"
+					onclick={() => (forceShowSuggestions = true)}
 				>
-					<FoodIcon category={row.candidate.category} size={20} slot={true} />
-					<div class="candidate-info">
-						<span class="candidate-name">{row.candidate.nameDe}</span>
-						<span class="candidate-meta tabular">
-							{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.candidate.khPer100g)} g KH/100 {row.meta.unitText}
-						</span>
-					</div>
-					<span class="candidate-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+					Trotzdem Vorschläge zeigen
 				</button>
-			{/each}
-		</div>
+			</div>
+		{:else}
+			<div class="candidate-list">
+				{#each visibleCandidateRows as row (row.candidate.foodId)}
+					<button
+						type="button"
+						class="candidate-card"
+						onclick={() => selectCandidate(row.candidate)}
+					>
+						<FoodIcon category={row.candidate.category} size={20} slot={true} />
+						<div class="candidate-info">
+							<span class="candidate-name">{row.candidate.nameDe}</span>
+							<span class="candidate-meta tabular">
+								{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.candidate.khPer100g)} g KH/100 {row.meta.unitText}
+							</span>
+						</div>
+						<span class="candidate-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+					</button>
+				{/each}
+			</div>
 
-		{#if visionCandidates.length > 3}
-			<button
-				type="button"
-				class="more-link"
-				onclick={() => (showMoreVision = !showMoreVision)}
-			>
-				<span>{showMoreVision ? 'Weniger anzeigen' : '2 weitere anzeigen'}</span>
-				<ChevronDown size={15} class={showMoreVision ? 'chevron open' : 'chevron'} />
-			</button>
-		{/if}
+			{#if visionCandidates.length > 3}
+				<button
+					type="button"
+					class="more-link"
+					onclick={() => (showMoreVision = !showMoreVision)}
+				>
+					<span>{showMoreVision ? 'Weniger anzeigen' : '2 weitere anzeigen'}</span>
+					<ChevronDown size={15} class={showMoreVision ? 'chevron open' : 'chevron'} />
+				</button>
+			{/if}
 
-		<div class="secondary-chips">
-			{#if topCandidate}
+			<div class="secondary-chips">
+				{#if topCandidate}
+					<button
+						type="button"
+						class="action-pill"
+						onclick={() => onOpenBrowse(topCandidate.category)}
+					>
+						<span>Mehr aus {FOOD_CATEGORY_LABELS[topCandidate.category]}</span>
+					</button>
+				{/if}
+				<button type="button" class="action-pill" onclick={() => onOpenBrowse('all')}>
+					<Search size={14} />
+					<span>Suche / BLS 4.0</span>
+				</button>
 				<button
 					type="button"
 					class="action-pill"
-					onclick={() => onOpenBrowse(topCandidate.category)}
+					onclick={() => sessionStore.switchMode('label')}
 				>
-					<span>Mehr aus {FOOD_CATEGORY_LABELS[topCandidate.category]}</span>
+					<ScanText size={14} />
+					<span>Doch ein Etikett?</span>
 				</button>
-			{/if}
-			<button type="button" class="action-pill" onclick={() => onOpenBrowse('all')}>
-				<Search size={14} />
-				<span>Suche / BLS 4.0</span>
-			</button>
-			<button
-				type="button"
-				class="action-pill"
-				onclick={() => sessionStore.switchMode('label')}
-			>
-				<ScanText size={14} />
-				<span>Doch ein Etikett?</span>
-			</button>
-		</div>
+			</div>
+		{/if}
 	{:else if isNutritionResult}
 		<div class="stat-grid">
 			<div class="stat-tile highlight">
@@ -648,10 +679,42 @@
 		padding-top: 2px;
 	}
 
+	.nonfood-box {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 12px;
+		padding: 6px 2px 2px;
+	}
+
+	.nonfood-text {
+		margin: 0;
+		font-size: 0.92rem;
+		line-height: 1.48;
+		color: var(--sheet-text-muted);
+		text-align: center;
+	}
+
+	.nonfood-override {
+		min-height: 36px;
+		padding: 4px 12px;
+		font-size: 0.82rem;
+		font-weight: 500;
+		color: var(--sheet-text-muted);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		text-decoration-color: rgba(27, 35, 38, 0.24);
+	}
+
+	.nonfood-override:hover {
+		color: var(--sheet-text);
+	}
+
 	.primary-cta {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+		gap: 8px;
 		width: 100%;
 		min-height: 52px;
 		padding: 0 20px;

@@ -3,6 +3,7 @@
 	import { estimateFoodUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import {
+		isLikelyFood,
 		resetLiveVisionCanvas,
 		runLiveVisionFrame,
 		type LiveVisionOptions,
@@ -42,6 +43,7 @@
 	let dragActive = $state(false);
 
 	let liveCandidates = $state<VisionCandidate[]>([]);
+	let liveHint = $state<string | null>(null);
 	let liveStatus = $state<string | null>(null);
 	let hasFirstFrame = $state(false);
 
@@ -74,6 +76,7 @@
 		resetLiveVisionCanvas();
 		cameraReady = false;
 		liveCandidates = [];
+		liveHint = null;
 		liveStatus = null;
 	}
 
@@ -155,7 +158,13 @@
 			if (res) {
 				hasFirstFrame = true;
 				liveStatus = null;
-				liveCandidates = res.candidates.slice(0, 3);
+				if (isLikelyFood(res.candidates)) {
+					liveCandidates = res.candidates.slice(0, 3);
+					liveHint = null;
+				} else {
+					liveCandidates = [];
+					liveHint = 'Essen in den Rahmen halten';
+				}
 				const adaptiveDelay = Math.min(1800, Math.max(450, Math.round(res.inferenceMs * 1.15)));
 				scheduleNextLiveFrame(adaptiveDelay, options, loopEpoch);
 			} else {
@@ -360,7 +369,7 @@
 				</div>
 			</div>
 
-			{#if cameraReady && (displayCandidates.length > 0 || (!hasFirstFrame && liveStatus))}
+			{#if cameraReady && (displayCandidates.length > 0 || (!hasFirstFrame && liveStatus) || (liveHint && !liveStatus))}
 				<div class="live-anchor">
 					{#if displayCandidates.length > 0}
 						<div class="live-pills">
@@ -381,6 +390,8 @@
 						</div>
 					{:else if !hasFirstFrame && liveStatus}
 						<span class="live-status" role="status">{liveStatus}</span>
+					{:else if liveHint && liveCandidates.length === 0 && !liveStatus}
+						<span class="live-hint" role="status">{liveHint}</span>
 					{/if}
 				</div>
 			{/if}
@@ -625,6 +636,23 @@
 		font-size: 0.78rem;
 		font-weight: 500;
 		font-variant-numeric: tabular-nums;
+	}
+
+	.live-hint {
+		display: inline-flex;
+		align-items: center;
+		min-height: 38px;
+		padding: 6px 16px;
+		border-radius: var(--radius-pill);
+		background: var(--glass-bg);
+		border: 1px solid var(--glass-border);
+		backdrop-filter: var(--glass-blur);
+		-webkit-backdrop-filter: var(--glass-blur);
+		color: rgba(255, 255, 255, 0.9);
+		font-size: 0.86rem;
+		font-weight: 500;
+		letter-spacing: -0.01em;
+		text-align: center;
 	}
 
 	.dim-scrim {

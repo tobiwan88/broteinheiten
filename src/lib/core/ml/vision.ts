@@ -15,6 +15,20 @@ import type {
 // raw RGB in [0, 1] without ImageNet mean/std subtraction.
 const IMAGE_SIZE = 256;
 
+// Real-world MobileCLIP2-S0 FP32 benchmark gap (cosine similarity):
+// - Real food Top-1: min 0.2393, median 0.2926, max 0.3802
+// - Non-food (mug, desk, hand, table) Top-1: min 0.1043, median 0.1168, max 0.1343
+// Threshold sits comfortably inside the 0.105 separation gap.
+export const MIN_FOOD_COSINE_SCORE = 0.175;
+
+/**
+ * Returns true if the top vision candidate meets the minimum cosine similarity
+ * required to be treated as food rather than background/non-food clutter.
+ */
+export function isLikelyFood(candidates: readonly VisionCandidate[]): boolean {
+  return Boolean(candidates[0] && candidates[0].similarity >= MIN_FOOD_COSINE_SCORE);
+}
+
 export interface VisionProgress {
   stage: 'download' | 'vision';
   message: string;

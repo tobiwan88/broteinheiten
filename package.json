@@ -19,6 +19,10 @@
     "copy-assets": "node scripts/copy-assets.mjs",
     "build:embeddings": "node scripts/build-embeddings.mjs",
     "import:bls4": "node scripts/import-bls4.mjs",
+    "bench:ocr:fetch": "node scripts/bench/fetch-off-labels.mjs",
+    "bench:ocr": "node scripts/bench/run-ocr-benchmark.mjs",
+    "bench:vision:fetch": "node scripts/bench/fetch-vision-benchmark.mjs",
+    "bench:vision": "node scripts/bench/run-vision-benchmark.mjs",
     "postinstall": "node scripts/copy-assets.mjs"
   },
   "dependencies": {
