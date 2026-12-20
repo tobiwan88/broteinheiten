@@ -127,15 +127,19 @@ function getOrCreateWorker(): Worker {
   });
 
   instance.addEventListener('error', (event) => {
-    rejectAllPending(event.message || 'Vision-Worker abgestürzt.');
-    worker?.terminate();
-    worker = null;
+    if (worker === instance) {
+      worker = null;
+      rejectAllPending(event.message || 'Vision-Worker abgestürzt.');
+    }
+    instance.terminate();
   });
 
   instance.addEventListener('messageerror', () => {
-    rejectAllPending('Vision-Worker-Nachricht konnte nicht deserialisiert werden.');
-    worker?.terminate();
-    worker = null;
+    if (worker === instance) {
+      worker = null;
+      rejectAllPending('Vision-Worker-Nachricht konnte nicht deserialisiert werden.');
+    }
+    instance.terminate();
   });
 
   worker = instance;

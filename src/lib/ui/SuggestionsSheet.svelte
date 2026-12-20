@@ -45,6 +45,8 @@
 	$effect(() => {
 		void result;
 		forceShowSuggestions = false;
+		showMoreVision = false;
+		rawOcrOpen = false;
 	});
 
 	let barcode = $derived(result?.barcode);
@@ -389,7 +391,6 @@
 					id="suggestions-kh-input"
 					type="text"
 					inputmode="decimal"
-					aria-label="Kohlenhydrate pro 100 g"
 					placeholder="z. B. 52"
 					bind:value={editedKhText}
 				/>

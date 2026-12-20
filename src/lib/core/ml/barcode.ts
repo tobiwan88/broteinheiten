@@ -84,6 +84,8 @@ function cacheBarcodeResult(result: BarcodeResult): void {
 
 let zxingInitialized = false;
 let detectorInstance: BarcodeDetector | null = null;
+let detectorQueue: Promise<void> = Promise.resolve();
+let detectorInFlightCount = 0;
 
 function ensureDetector(): BarcodeDetector {
   if (!zxingInitialized) {
@@ -100,8 +102,51 @@ function ensureDetector(): BarcodeDetector {
   return detectorInstance;
 }
 
+function runExclusiveDetect<T>(task: () => Promise<T>): Promise<T> {
+  detectorInFlightCount += 1;
+  const run = async () => {
+    try {
+      return await task();
+    } finally {
+      detectorInFlightCount -= 1;
+    }
+  };
+  const next = detectorQueue.then(run, run);
+  detectorQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 function isBrowserOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function makeCachedResult(
+  cached: BarcodeResult,
+  barcode: string,
+  format: string | undefined,
+  startedAt: number
+): BarcodeResult {
+  return {
+    ...cached,
+    barcode,
+    format: format ?? cached.format,
+    lookupMs: Math.round(performance.now() - startedAt),
+  };
+}
+
+function getOfflineFallback(
+  barcode: string,
+  format: string | undefined,
+  startedAt: number
+): BarcodeResult {
+  const staleCached = getCachedBarcode(barcode, true);
+  if (staleCached) {
+    return makeCachedResult(staleCached, barcode, format, startedAt);
+  }
+  return makeOfflineResult(barcode, format, startedAt);
 }
 
 function makeOfflineResult(barcode: string, format: string | undefined, startedAt: number): BarcodeResult {
@@ -189,16 +234,21 @@ export async function lookupBarcode(
 ): Promise<BarcodeResult> {
   const startedAt = performance.now();
   const normalizedBarcode = barcode.trim();
+  if (!normalizedBarcode) {
+    return {
+      barcode: normalizedBarcode,
+      format,
+      source: 'error',
+      error: 'Kein gültiger Barcode.',
+      lookupMs: Math.round(performance.now() - startedAt),
+    };
+  }
+
   const offline = isBrowserOffline();
 
   const cached = getCachedBarcode(normalizedBarcode, offline);
   if (cached) {
-    return {
-      ...cached,
-      barcode: normalizedBarcode,
-      format: format ?? cached.format,
-      lookupMs: Math.round(performance.now() - startedAt),
-    };
+    return makeCachedResult(cached, normalizedBarcode, format, startedAt);
   }
 
   if (offline) {
@@ -216,16 +266,7 @@ export async function lookupBarcode(
 
   // Re-check online status after proxy failure to avoid a second doomed timeout
   if (isBrowserOffline()) {
-    const staleCached = getCachedBarcode(normalizedBarcode, true);
-    if (staleCached) {
-      return {
-        ...staleCached,
-        barcode: normalizedBarcode,
-        format: format ?? staleCached.format,
-        lookupMs: Math.round(performance.now() - startedAt),
-      };
-    }
-    return makeOfflineResult(normalizedBarcode, format, startedAt);
+    return getOfflineFallback(normalizedBarcode, format, startedAt);
   }
 
   const { signal, cleanup } = createAbortWithTimeout(OFF_TIMEOUT_MS);
@@ -270,16 +311,7 @@ export async function lookupBarcode(
     return normalized;
   } catch (err) {
     if (isBrowserOffline()) {
-      const staleCached = getCachedBarcode(normalizedBarcode, true);
-      if (staleCached) {
-        return {
-          ...staleCached,
-          barcode: normalizedBarcode,
-          format: format ?? staleCached.format,
-          lookupMs: Math.round(performance.now() - startedAt),
-        };
-      }
-      return makeOfflineResult(normalizedBarcode, format, startedAt);
+      return getOfflineFallback(normalizedBarcode, format, startedAt);
     }
 
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -309,6 +341,7 @@ export async function detectBarcodeFromVideo(
   video: HTMLVideoElement
 ): Promise<{ rawValue: string; format: string } | null> {
   if (
+    detectorInFlightCount > 0 ||
     typeof document === 'undefined' ||
     !video ||
     video.readyState < 2 ||
@@ -330,8 +363,8 @@ export async function detectBarcodeFromVideo(
     if (!ctx) return null;
 
     ctx.drawImage(video, 0, 0, drawWidth, drawHeight);
-    const detector = ensureDetector();
-    const results = await detector.detect(canvas);
+    const scanCanvas = canvas;
+    const results = await runExclusiveDetect(() => ensureDetector().detect(scanCanvas));
     const first = results.find((item) => item.rawValue && item.rawValue.trim().length > 0);
     if (!first) return null;
 
@@ -357,8 +390,8 @@ export async function scanBarcodeAndLookup(file: Blob): Promise<BarcodeResult | 
   try {
     const drawn = await drawScaledToCanvas(file, MAX_SCAN_DIMENSION);
     canvas = drawn.canvas;
-    const detector = ensureDetector();
-    const results = await detector.detect(canvas);
+    const scanCanvas = canvas;
+    const results = await runExclusiveDetect(() => ensureDetector().detect(scanCanvas));
     const first = results.find((item) => item.rawValue && item.rawValue.trim().length > 0);
     if (first) {
       detectedBarcode = {

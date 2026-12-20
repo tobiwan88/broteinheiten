@@ -36,34 +36,49 @@ async function terminateOcrIfLoaded(): Promise<void> {
   }
 }
 
-async function runExclusiveVision(
+let mlQueue: Promise<void> = Promise.resolve();
+
+function enqueueExclusiveMl<T>(task: () => Promise<T>): Promise<T> {
+  const next = mlQueue.then(task, task);
+  mlQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function runExclusiveVision(
   file: Blob,
   options: { variant: VisionModelVariant; backend: ExecutionBackend; enabledPacks: FoodPackId[] },
   onProgress?: (p: AnalysisProgress) => void
 ) {
-  // Never keep OCR and Vision WASM heaps alive simultaneously on iOS Safari
-  await terminateOcrIfLoaded();
-  return runVision(file, options, (vp) => onProgress?.(vp));
+  return enqueueExclusiveMl(async () => {
+    // Never keep OCR and Vision WASM heaps alive simultaneously on iOS Safari
+    await terminateOcrIfLoaded();
+    return runVision(file, options, (vp) => onProgress?.(vp));
+  });
 }
 
-async function runExclusiveOcr(
+function runExclusiveOcr(
   file: Blob,
   includeRussian: boolean,
   onProgress?: (p: AnalysisProgress) => void
 ): Promise<OcrNutritionResult> {
-  // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
-  terminateVisionWorker();
-  const { runOcr } = await loadOcrModule();
-  return runOcr(
-    file,
-    (p) =>
-      onProgress?.({
-        stage: 'ocr',
-        message: `Lese Text… ${Math.round(p * 100)} %`,
-        progress: p,
-      }),
-    includeRussian
-  );
+  return enqueueExclusiveMl(async () => {
+    // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
+    terminateVisionWorker();
+    const { runOcr } = await loadOcrModule();
+    return runOcr(
+      file,
+      (p) =>
+        onProgress?.({
+          stage: 'ocr',
+          message: `Lese Text… ${Math.round(p * 100)} %`,
+          progress: p,
+        }),
+      includeRussian
+    );
+  });
 }
 
 const ANCHOR_LABEL_MARGIN = 0.03;

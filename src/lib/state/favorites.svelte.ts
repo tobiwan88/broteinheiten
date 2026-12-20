@@ -2,7 +2,7 @@ import type { FoodCategory } from '../types/index.ts';
 
 const STORAGE_KEY = 'broteinheiten.favorites.v1';
 const MAX_TRACKED = 24;
-const TOP_COUNT = 6;
+const MAX_TOP_FAVORITES = 6;
 
 const CATEGORIES: readonly FoodCategory[] = [
 	'obst',
@@ -99,7 +99,7 @@ export class FavoritesStore {
 	entries = $state<FavoriteEntry[]>(readStoredFavorites());
 
 	get top(): FavoriteEntry[] {
-		return sortFavorites(this.entries).slice(0, TOP_COUNT);
+		return this.entries.slice(0, MAX_TOP_FAVORITES);
 	}
 
 	record(input: FavoriteRecordInput): void {
@@ -114,21 +114,25 @@ export class FavoritesStore {
 		let next: FavoriteEntry[];
 
 		if (existingIndex >= 0) {
-			next = this.entries.map((entry, index) =>
-				index === existingIndex
-					? {
-							...entry,
-							name: input.name,
-							category: input.category,
-							carbsPer100g: input.carbsPer100g,
-							defaultGrams: input.defaultGrams,
-							...(input.isLiquid !== undefined ? { isLiquid: input.isLiquid } : {}),
-							source: input.source,
-							count: entry.count + 1,
-							lastUsedAt: now,
-						}
-					: entry
-			);
+			next = this.entries.map((entry, index) => {
+				if (index !== existingIndex) return entry;
+				const updated: FavoriteEntry = {
+					...entry,
+					name: input.name,
+					category: input.category,
+					carbsPer100g: input.carbsPer100g,
+					defaultGrams: input.defaultGrams,
+					source: input.source,
+					count: entry.count + 1,
+					lastUsedAt: now,
+				};
+				if (input.isLiquid !== undefined) {
+					updated.isLiquid = input.isLiquid;
+				} else {
+					delete updated.isLiquid;
+				}
+				return updated;
+			});
 		} else {
 			const created: FavoriteEntry = {
 				id: input.id,

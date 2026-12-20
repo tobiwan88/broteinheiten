@@ -60,6 +60,7 @@
 		if (feedbackTimer) clearTimeout(feedbackTimer);
 		feedbackTimer = setTimeout(() => {
 			feedback = null;
+			feedbackTimer = null;
 		}, 2400);
 	}
 
@@ -82,6 +83,9 @@
 		void refreshAll();
 		return () => {
 			loadSeq += 1;
+			preparingOffline = false;
+			offlineProgressText = null;
+			offlineProgressRatio = 0;
 			if (feedbackTimer) {
 				clearTimeout(feedbackTimer);
 				feedbackTimer = null;
@@ -139,6 +143,7 @@
 
 	async function handlePrepareOffline() {
 		if (preparingOffline) return;
+		const seq = loadSeq;
 		preparingOffline = true;
 		offlineProgressRatio = 0.05;
 		offlineProgressText = 'Speicher sichern …';
@@ -149,14 +154,17 @@
 			} catch {
 				// Persistence API unsupported or declined
 			}
+			if (seq !== loadSeq || !open) return;
 
 			offlineProgressRatio = 0.15;
 			offlineProgressText = 'BLS-Katalog laden …';
 			await loadBlsCatalog();
+			if (seq !== loadSeq || !open) return;
 
 			offlineProgressRatio = 0.25;
 			offlineProgressText = 'Vision-Modell laden …';
 			await fetchModelWithCache(VISION_MODEL_KEY, VISION_MODEL_URL, (loaded, total) => {
+				if (seq !== loadSeq || !open) return;
 				if (total && total > 0) {
 					offlineProgressRatio = 0.25 + 0.75 * Math.min(1, loaded / total);
 					offlineProgressText = `Vision-Modell (${formatBytes(loaded)} / ${formatBytes(total)})`;
@@ -164,20 +172,25 @@
 					offlineProgressText = `Vision-Modell (${formatBytes(loaded)})`;
 				}
 			});
+			if (seq !== loadSeq || !open) return;
 
 			const nextCache = await getModelCacheStatus();
+			if (seq !== loadSeq || !open) return;
 			cache = nextCache;
 			offlineProgressRatio = 1;
 			offlineProgressText = null;
 			showFeedback('Offline bereit.');
 		} catch (err) {
+			if (seq !== loadSeq || !open) return;
 			offlineProgressText = null;
 			offlineProgressRatio = 0;
 			showFeedback(
 				err instanceof Error ? err.message : 'Offline-Vorbereitung fehlgeschlagen.'
 			);
 		} finally {
-			preparingOffline = false;
+			if (seq === loadSeq && open) {
+				preparingOffline = false;
+			}
 		}
 	}
 

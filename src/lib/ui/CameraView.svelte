@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { estimateFoodUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
+	import { releaseCanvas } from '#lib/core/ml/image.ts';
 	import {
 		isLikelyFood,
 		resetLiveVisionCanvas,
@@ -67,7 +68,6 @@
 			clearTimeout(liveTimer);
 			liveTimer = null;
 		}
-		liveInFlight = false;
 	}
 
 	function teardownCamera() {
@@ -238,9 +238,7 @@
 			liveStatus = null;
 			scheduleNextLiveFrame(1800, options, loopEpoch);
 		} finally {
-			if (loopEpoch === liveLoopEpoch) {
-				liveInFlight = false;
-			}
+			liveInFlight = false;
 		}
 	}
 
@@ -269,6 +267,7 @@
 		const el = videoEl;
 		if (!el || el.readyState < 2 || el.videoWidth <= 0 || el.videoHeight <= 0) return;
 
+		const epoch = cameraEpoch;
 		stopLiveLoop();
 
 		const canvas = document.createElement('canvas');
@@ -276,33 +275,36 @@
 		canvas.height = el.videoHeight;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) {
-			canvas.width = 0;
-			canvas.height = 0;
+			releaseCanvas(canvas);
 			return;
 		}
-		ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+		try {
+			ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
 
-		canvas.toBlob(
-			(blob) => {
-				canvas.width = 0;
-				canvas.height = 0;
-				if (!blob) {
-					if (cameraReady && !dimmed) {
-						void runLiveTick({
-							variant: settingsStore.visionVariant,
-							backend: settingsStore.backend,
-							enabledPacks: [...settingsStore.enabledPacks],
-						});
+			canvas.toBlob(
+				(blob) => {
+					releaseCanvas(canvas);
+					if (epoch !== cameraEpoch || dimmed) return;
+					if (!blob) {
+						if (cameraReady && !dimmed) {
+							void runLiveTick({
+								variant: settingsStore.visionVariant,
+								backend: settingsStore.backend,
+								enabledPacks: [...settingsStore.enabledPacks],
+							});
+						}
+						return;
 					}
-					return;
-				}
-				const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-				const file = new File([blob], `kamera-${stamp}.jpg`, { type: 'image/jpeg' });
-				onAnalyzeFile(file);
-			},
-			'image/jpeg',
-			0.9
-		);
+					const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+					const file = new File([blob], `kamera-${stamp}.jpg`, { type: 'image/jpeg' });
+					onAnalyzeFile(file);
+				},
+				'image/jpeg',
+				0.9
+			);
+		} catch {
+			releaseCanvas(canvas);
+		}
 	}
 
 	function triggerFallbackUpload() {

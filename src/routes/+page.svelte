@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { formatDecimalDe, getDefaultPortion } from '#lib/core/be/calculator.ts';
+	import { recordBenchmark } from '#lib/core/observability/diagnostics.ts';
 	import { favoritesStore } from '#lib/state/favorites.svelte.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
@@ -78,6 +79,20 @@
 				: barcode.error
 					? barcode.error
 					: `Barcode erkannt (${barcode.barcode}) – keine Nährwertdaten gefunden.`;
+			const benchmark = {
+				id: `live-barcode-${Date.now()}`,
+				timestamp: new Date().toISOString(),
+				route: 'barcode' as const,
+				requestedMode: settingsStore.analysisMode,
+				backend: settingsStore.backend,
+				preprocessMs: 0,
+				inferenceMs: barcode.lookupMs,
+				totalMs: Math.round(performance.now() - startedAt),
+				imageWidth: 0,
+				imageHeight: 0,
+				notes: `Live-Barcode ${barcode.barcode} (${barcode.source})`,
+			};
+			recordBenchmark(benchmark);
 			sessionStore.result = {
 				route: 'barcode',
 				barcode,
@@ -95,23 +110,8 @@
 					barcodeDetected: barcode.barcode,
 					elapsedMs: barcode.lookupMs,
 				},
-				benchmark: {
-					id: `live-barcode-${Date.now()}`,
-					timestamp: new Date().toISOString(),
-					route: 'barcode',
-					requestedMode: settingsStore.analysisMode,
-					backend: settingsStore.backend,
-					preprocessMs: 0,
-					inferenceMs: barcode.lookupMs,
-					totalMs: Math.round(performance.now() - startedAt),
-					imageWidth: 0,
-					imageHeight: 0,
-					notes: `Live-Barcode ${barcode.barcode} (${barcode.source})`,
-				},
+				benchmark,
 			};
-			if (barcode.source === 'offline' || barcode.source === 'error') {
-				sessionStore.error = barcode.error ?? 'Barcode konnte nicht abgefragt werden.';
-			}
 		} catch (err) {
 			if (
 				seq !== liveBarcodeSeq ||

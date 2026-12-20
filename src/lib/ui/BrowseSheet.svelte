@@ -63,13 +63,18 @@
 		if (!open) return;
 		activeTab = initialTab;
 		query = '';
-		if (!blsAttempted) {
-			blsAttempted = true;
+		if (!blsAttempted && !blsLoading) {
 			blsLoading = true;
-			void loadBlsCatalog().then((entries) => {
-				blsEntries = entries;
-				blsLoading = false;
-			});
+			void loadBlsCatalog()
+				.then((entries) => {
+					blsEntries = entries;
+					if (entries.length > 0) {
+						blsAttempted = true;
+					}
+				})
+				.finally(() => {
+					blsLoading = false;
+				});
 		}
 	});
 
