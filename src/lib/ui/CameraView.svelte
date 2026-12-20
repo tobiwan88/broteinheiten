@@ -51,6 +51,8 @@
 	let liveLoopEpoch = 0;
 	let liveTimer: ReturnType<typeof setTimeout> | null = null;
 	let liveInFlight = false;
+	let pendingTopFoodId: string | null = null;
+	let consecutiveNonFoodFrames = 0;
 
 	function stopLiveLoop() {
 		liveLoopEpoch += 1;
@@ -78,6 +80,8 @@
 		liveCandidates = [];
 		liveHint = null;
 		liveStatus = null;
+		pendingTopFoodId = null;
+		consecutiveNonFoodFrames = 0;
 	}
 
 	function markCameraReady() {
@@ -159,11 +163,36 @@
 				hasFirstFrame = true;
 				liveStatus = null;
 				if (isLikelyFood(res.candidates)) {
-					liveCandidates = res.candidates.slice(0, 3);
-					liveHint = null;
+					if (liveCandidates.length === 0) {
+						liveCandidates = res.candidates.slice(0, 3);
+						liveHint = null;
+						pendingTopFoodId = null;
+						consecutiveNonFoodFrames = 0;
+					} else {
+						consecutiveNonFoodFrames = 0;
+						const newTopId = res.candidates[0]?.foodId ?? null;
+						const currentTopId = liveCandidates[0]?.foodId ?? null;
+						if (newTopId === currentTopId) {
+							liveCandidates = res.candidates.slice(0, 3);
+							liveHint = null;
+							pendingTopFoodId = null;
+						} else if (newTopId === pendingTopFoodId) {
+							liveCandidates = res.candidates.slice(0, 3);
+							liveHint = null;
+							pendingTopFoodId = null;
+						} else {
+							pendingTopFoodId = newTopId;
+						}
+					}
 				} else {
-					liveCandidates = [];
-					liveHint = 'Essen in den Rahmen halten';
+					consecutiveNonFoodFrames += 1;
+					pendingTopFoodId = null;
+					if (liveCandidates.length === 0) {
+						liveHint = 'Essen in den Rahmen halten';
+					} else if (consecutiveNonFoodFrames >= 2) {
+						liveCandidates = [];
+						liveHint = 'Essen in den Rahmen halten';
+					}
 				}
 				const adaptiveDelay = Math.min(1800, Math.max(450, Math.round(res.inferenceMs * 1.15)));
 				scheduleNextLiveFrame(adaptiveDelay, options, loopEpoch);
@@ -312,6 +341,10 @@
 		const enabledPacks = [...settingsStore.enabledPacks];
 
 		if (!ready || paused) {
+			if (paused) {
+				pendingTopFoodId = null;
+				consecutiveNonFoodFrames = 0;
+			}
 			stopLiveLoop();
 			return;
 		}

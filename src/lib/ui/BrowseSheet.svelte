@@ -2,6 +2,8 @@
 	import Search from 'lucide-svelte/icons/search';
 	import X from 'lucide-svelte/icons/x';
 	import {
+		calculateCarbs,
+		calculateUnits,
 		estimateFoodUnits,
 		formatDecimalDe,
 	} from '#lib/core/be/calculator.ts';
@@ -10,8 +12,9 @@
 		loadBlsCatalog,
 		searchBlsCatalog,
 	} from '#lib/core/catalog/bls.ts';
-	import { getFoodsByPacks } from '#lib/core/catalog/foods.ts';
+	import { FOOD_MAP, getFoodsByPacks } from '#lib/core/catalog/foods.ts';
 	import { normalizeSearchText, scoreFuzzyMatch } from '#lib/core/catalog/fuzzy.ts';
+	import { favoritesStore, type FavoriteEntry } from '#lib/state/favorites.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { BlsEntry, FoodCategory, FoodItem } from '#lib/types/index.ts';
 	import BottomSheet from './BottomSheet.svelte';
@@ -128,6 +131,48 @@
 		}))
 	);
 
+	let showFavorites = $derived(
+		query.trim() === '' && activeTab !== 'bls' && favoritesStore.top.length > 0
+	);
+
+	let favoriteRows = $derived(
+		favoritesStore.top.map((favorite) => {
+			const carbsGrams = calculateCarbs(favorite.defaultGrams, favorite.carbsPer100g);
+			return {
+				favorite,
+				units: calculateUnits(carbsGrams, unitMode),
+				unitText: favorite.isLiquid ? ('ml' as const) : ('g' as const),
+			};
+		})
+	);
+
+	function favoriteToFoodItem(favorite: FavoriteEntry): FoodItem {
+		const catalogFood = FOOD_MAP[favorite.id];
+		if (catalogFood) return catalogFood;
+
+		if (favorite.source === 'bls') {
+			const code = favorite.id.replace(/^bls-/i, '').toLowerCase();
+			const blsEntry = blsEntries.find((entry) => entry.code.toLowerCase() === code);
+			if (blsEntry) return blsEntryToFoodItem(blsEntry);
+		}
+
+		return {
+			id: favorite.id,
+			nameDe: favorite.name,
+			pack: 'de-core',
+			category: favorite.category,
+			khPer100g: favorite.carbsPer100g,
+			promptsEn: [],
+			portions: [{ label: 'Mittel', grams: favorite.defaultGrams }],
+			visionEnabled: false,
+			...(favorite.isLiquid !== undefined ? { isLiquid: favorite.isLiquid } : {}),
+		};
+	}
+
+	function handleSelectFavorite(favorite: FavoriteEntry) {
+		handleSelect(favoriteToFoodItem(favorite));
+	}
+
 	function handleSelect(food: FoodItem) {
 		onPickFood(food);
 		onClose();
@@ -150,6 +195,34 @@
 			Keine Treffer{#if query} für „{query}“{/if}.
 		</p>
 	{:else}
+		{#if showFavorites}
+			<div class="fav-section">
+				<p class="fav-heading">Oft gegessen</p>
+				<div class="browse-list">
+					{#each favoriteRows as row (row.favorite.id)}
+						<button
+							type="button"
+							class="browse-row"
+							onclick={() => handleSelectFavorite(row.favorite)}
+						>
+							<FoodIcon category={row.favorite.category} size={20} slot={true} />
+							<div class="row-main">
+								<div class="row-title-line">
+									<span class="row-name">{row.favorite.name}</span>
+									{#if row.favorite.source === 'bls'}
+										<span class="row-badge">BLS 4.0</span>
+									{/if}
+								</div>
+								<div class="row-sub tabular">
+									{row.favorite.defaultGrams} {row.unitText} · {formatDecimalDe(row.favorite.carbsPer100g)} g KH/100 {row.unitText}
+								</div>
+							</div>
+							<span class="row-be tabular">~{formatDecimalDe(row.units)} {unitMode}</span>
+						</button>
+					{/each}
+				</div>
+			</div>
+		{/if}
 		<div class="browse-list">
 			{#each displayRows as row (row.key)}
 				<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
@@ -293,6 +366,18 @@
 		text-align: center;
 		color: var(--sheet-text-muted);
 		font-size: 0.92rem;
+	}
+
+	.fav-section {
+		margin-bottom: 10px;
+	}
+
+	.fav-heading {
+		padding: 4px 4px 2px;
+		font-size: 0.82rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--sheet-text-muted);
 	}
 
 	.browse-list {

@@ -111,9 +111,9 @@ if (fs.existsSync(tesseractCoreSrcDir)) {
 }
 console.log(`[copy-assets] Copied ${tesseractCopied} tesseract files -> static/tesseract/`);
 
-// 5. Download deu + eng fast tessdata into static/tessdata/ (only if not already present)
+// 5. Download deu + eng + rus fast tessdata into static/tessdata/ (only if not already present)
 const TESSDATA_BASE_URL = 'https://tessdata.projectnaptha.com/4.0.0_fast';
-const TESSDATA_FILES = ['deu.traineddata.gz', 'eng.traineddata.gz'];
+const TESSDATA_FILES = ['deu.traineddata.gz', 'eng.traineddata.gz', 'rus.traineddata.gz'];
 const tessdataDestDir = path.join(rootDir, 'static', 'tessdata');
 ensureDir(tessdataDestDir);
 

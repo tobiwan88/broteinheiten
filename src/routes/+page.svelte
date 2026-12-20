@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { formatDecimalDe } from '#lib/core/be/calculator.ts';
+	import { formatDecimalDe, getDefaultPortion } from '#lib/core/be/calculator.ts';
+	import { favoritesStore } from '#lib/state/favorites.svelte.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
@@ -62,7 +63,28 @@
 		}
 	}
 
+	function recordFavorite() {
+		const subject = sessionStore.selectedSubject;
+		if (!subject || subject.kind !== 'food') return;
+		const food = subject.food;
+		if (!food.nameDe.trim() || !Number.isFinite(food.khPer100g)) return;
+		favoritesStore.record({
+			id: food.id,
+			name: food.nameDe,
+			category: food.category,
+			carbsPer100g: food.khPer100g,
+			defaultGrams: getDefaultPortion(food).grams,
+			...(food.isLiquid !== undefined ? { isLiquid: food.isLiquid } : {}),
+			source: food.id.startsWith('bls-')
+				? 'bls'
+				: food.category === 'getraenke'
+					? 'drink'
+					: 'food',
+		});
+	}
+
 	function handleConfirmMealEntry(entry: MealEntry) {
+		recordFavorite();
 		mealStore.add(entry);
 		const unitMode = settingsStore.unitMode;
 		const val = unitMode === 'BE' ? entry.be : entry.ke;
