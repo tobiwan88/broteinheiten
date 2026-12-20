@@ -7,15 +7,19 @@ import {
   ShieldCheck,
   Sparkles,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  FolderOpen,
   Globe,
   RefreshCw,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { FOOD_MAP, getFoodsByPacks } from '../data/foods.ts';
+import { FOOD_MAP } from '../data/foods.ts';
 import type {
   AnalysisMode,
   ExecutionBackend,
+  FoodCategory,
   FoodItem,
   FoodPackId,
   VisionModelVariant,
@@ -37,6 +41,7 @@ interface CameraCaptureProps {
   onTogglePack: (packId: FoodPackId) => void;
   onImageSelected: (file: File) => void;
   onQuickPickFood: (food: FoodItem) => void;
+  onOpenBrowse: (initialCategory: FoodCategory | 'all' | 'bls') => void;
   crashMarker?: string | null;
   onDismissCrashMarker: () => void;
 }
@@ -58,6 +63,7 @@ export function CameraCapture({
   onTogglePack,
   onImageSelected,
   onQuickPickFood,
+  onOpenBrowse,
   crashMarker,
   onDismissCrashMarker,
 }: CameraCaptureProps) {
@@ -742,6 +748,36 @@ export function CameraCapture({
         </div>
       )}
 
+      <div className="quick-browse-row" aria-label="Schnellauswahl ohne Foto">
+        <button
+          type="button"
+          className="quick-browse-btn"
+          onClick={() => onOpenBrowse('getraenke')}
+        >
+          <span className="quick-browse-icon" aria-hidden="true">
+            🥤
+          </span>
+          <span className="quick-browse-text">
+            <span className="quick-browse-title">Getränk</span>
+            <span className="quick-browse-sub">1 Tap in ml</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="quick-browse-btn"
+          onClick={() => onOpenBrowse('all')}
+        >
+          <span className="quick-browse-icon" aria-hidden="true">
+            <FolderOpen size={20} color="var(--primary)" strokeWidth={2.1} />
+          </span>
+          <span className="quick-browse-text">
+            <span className="quick-browse-title">Kategorien &amp; BLS 4.0</span>
+            <span className="quick-browse-sub">Suchen &amp; stöbern</span>
+          </span>
+        </button>
+      </div>
+
       <div className="mode-section">
         <div className="mode-caption">Erkennungsmodus</div>
         <div className="segmented" role="radiogroup" aria-label="Erkennungsmodus">
@@ -758,7 +794,18 @@ export function CameraCapture({
             </button>
           ))}
         </div>
-        <div className="region-chip-row">
+        <div className="region-chip-row" aria-label="Aktive Lebensmittel-Pakete">
+          <button
+            type="button"
+            className={`region-chip ${enabledPacks.includes('de-auswaerts') ? 'active' : ''}`}
+            aria-pressed={enabledPacks.includes('de-auswaerts')}
+            onClick={() => onTogglePack('de-auswaerts')}
+          >
+            <UtensilsCrossed size={13} aria-hidden="true" />
+            <span>Zu Gast / Auswärts</span>
+            <ChevronRight size={12} aria-hidden="true" style={{ opacity: 0.55 }} />
+          </button>
+
           <button
             type="button"
             className={`region-chip ${enabledPacks.includes('east-europe') ? 'active' : ''}`}
@@ -766,11 +813,7 @@ export function CameraCapture({
             onClick={() => onTogglePack('east-europe')}
           >
             <Globe size={13} aria-hidden="true" />
-            <span>
-              {enabledPacks.includes('east-europe')
-                ? `DE + Osteuropa (${getFoodsByPacks(enabledPacks).length})`
-                : `DE Basis (${getFoodsByPacks(enabledPacks).length}) · + Osteuropa`}
-            </span>
+            <span>Osteuropa</span>
           </button>
         </div>
       </div>

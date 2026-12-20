@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ort from 'onnxruntime-node';
-import { FOODS } from '../src/data/foods.ts';
+import { VISION_FOODS } from '../src/data/foods.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -306,7 +306,7 @@ async function main() {
   const foodAnchor = roundVec(averageAndNormalize(foodAnchorVecs));
 
   const items = {};
-  for (const food of FOODS) {
+  for (const food of VISION_FOODS) {
     const promptVecs = await encodePromptsBatch(food.promptsEn);
     const meanNorm = averageAndNormalize(promptVecs);
     items[food.id] = roundVec(meanNorm);
@@ -318,8 +318,8 @@ async function main() {
   verifyVector('labelAnchor', labelAnchor);
   verifyVector('foodAnchor', foodAnchor);
   const foodIds = Object.keys(items);
-  if (foodIds.length !== FOODS.length) {
-    throw new Error(`Expected ${FOODS.length} food embeddings, got ${foodIds.length}`);
+  if (foodIds.length !== VISION_FOODS.length) {
+    throw new Error(`Expected ${VISION_FOODS.length} vision food embeddings, got ${foodIds.length}`);
   }
   for (const id of foodIds) {
     verifyVector(id, items[id]);
@@ -359,6 +359,12 @@ async function main() {
     ['pelmeni', 'wareniki'],
     ['bliny', 'syrniki'],
     ['sefir', 'borschtsch'],
+    ['flammkuchen', 'pizza'],
+    ['schnitzel', 'apfel'],
+    ['kaesekuchen', 'apfelkuchen'],
+    ['doener-kebab', 'burger'],
+    ['spaetzle', 'nudeln'],
+    ['kartoffelchips', 'salzstangen'],
     ['labelAnchor', 'foodAnchor'],
   ];
   console.log('[build-embeddings] Cosine similarity sanity check:');

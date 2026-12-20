@@ -39,10 +39,35 @@ interface ConfirmationViewProps {
 
 const SOURCE_LABELS: Record<MealEntry['source'], string> = {
   vision: 'Foto',
-  manual: 'Beispiel',
+  manual: 'Auswahl',
   barcode: 'Barcode',
   ocr: 'Etikett',
 };
+
+interface SpreadAddon {
+  id: string;
+  label: string;
+  carbsGrams: number;
+  note: string;
+}
+
+const SPREAD_ADDONS: SpreadAddon[] = [
+  { id: 'marmelade', label: 'Marmelade', carbsGrams: 10, note: '1 EL' },
+  { id: 'honig', label: 'Honig', carbsGrams: 12, note: '1 EL' },
+  { id: 'nutella', label: 'Nutella', carbsGrams: 11, note: '1 EL' },
+];
+
+const SPREAD_ELIGIBLE_IDS = new Set([
+  'broetchen',
+  'scheibe-brot',
+  'croissant',
+  'laugenbrezel',
+  'waffel',
+  'pfannkuchen',
+  'franzbroetchen',
+  'borodinski-brot',
+  'bliny',
+]);
 
 function createMealEntryId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -61,11 +86,17 @@ export function ConfirmationView({
 }: ConfirmationViewProps) {
   const isFood = subject.kind === 'food';
   const food = isFood ? subject.food : null;
+  const isLiquid = Boolean(food?.isLiquid);
+  const measureUnit = isLiquid ? 'ml' : 'g';
+  const supportsSpreads = Boolean(
+    food && (food.category === 'backwaren' || SPREAD_ELIGIBLE_IDS.has(food.id))
+  );
 
   // Default variant: first variant if available
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(() =>
     food?.variants?.[0]?.id
   );
+  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
 
   // Default portion: "Mittel" (index 1) for foods, servingGrams or 100 g for nutrition labels
   const defaultSingleGrams = useMemo(() => {
@@ -122,8 +153,18 @@ export function ConfirmationView({
 
   const totalGrams = customTotalGrams ?? Math.round(singleGrams * quantity);
 
+  const selectedAddons = useMemo(
+    () =>
+      supportsSpreads
+        ? SPREAD_ADDONS.filter((addon) => selectedAddonIds.includes(addon.id))
+        : [],
+    [supportsSpreads, selectedAddonIds]
+  );
+  const addonCarbsGrams = selectedAddons.reduce((sum, addon) => sum + addon.carbsGrams, 0);
+
   // Deterministic BE/KE calculation via src/lib/beCalculator.ts
-  const carbsGrams = calculateCarbs(totalGrams, effectiveKhPer100g);
+  const baseCarbsGrams = calculateCarbs(totalGrams, effectiveKhPer100g);
+  const carbsGrams = Math.round((baseCarbsGrams + addonCarbsGrams) * 10) / 10;
   const be = calculateBE(carbsGrams);
   const ke = calculateKE(carbsGrams);
   const primaryValue = calculateUnits(carbsGrams, unitMode);
@@ -164,10 +205,16 @@ export function ConfirmationView({
 
   const portionSummaryText =
     customTotalGrams !== null
-      ? `${totalGrams} g`
+      ? `${totalGrams} ${measureUnit}`
       : quantity > 1
-        ? `${quantity} × ${selectedPortionLabel} (${totalGrams} g)`
-        : `${selectedPortionLabel} (${totalGrams} g)`;
+        ? `${quantity} × ${selectedPortionLabel} (${totalGrams} ${measureUnit})`
+        : `${selectedPortionLabel} (${totalGrams} ${measureUnit})`;
+
+  const handleToggleAddon = (addonId: string) => {
+    setSelectedAddonIds((prev) =>
+      prev.includes(addonId) ? prev.filter((id) => id !== addonId) : [...prev, addonId]
+    );
+  };
 
   const handleSelectPortion = (label: string, grams: number) => {
     setSelectedPortionLabel(label);
@@ -185,10 +232,14 @@ export function ConfirmationView({
 
   const handleAdd = () => {
     if (totalGrams <= 0) return;
+    const addonSuffix =
+      selectedAddons.length > 0
+        ? ` + ${selectedAddons.map((a) => a.label).join(' + ')}`
+        : '';
     const entry: MealEntry = {
       id: createMealEntryId(),
       timestamp: new Date().toISOString(),
-      name: subjectName,
+      name: `${subjectName}${addonSuffix}`,
       source: subject.source,
       grams: totalGrams,
       khPer100g: effectiveKhPer100g,
@@ -225,6 +276,7 @@ export function ConfirmationView({
 
         <div className="hero-be-sub">
           {formatDecimalDe(carbsGrams)} g Kohlenhydrate
+          {addonCarbsGrams > 0 && ` (inkl. +${formatDecimalDe(addonCarbsGrams)} g Aufstrich)`}
         </div>
 
         <div className="hero-be-meta">
@@ -244,7 +296,7 @@ export function ConfirmationView({
           <h2 className="control-section-title">
             <span>{food.variantPromptDe ?? 'Welche Variante?'}</span>
             <span className="badge badge-teal">
-              {formatDecimalDe(effectiveKhPer100g)} g / 100 g
+              {formatDecimalDe(effectiveKhPer100g)} g / 100 {measureUnit}
             </span>
           </h2>
           <div className="variant-pills" role="radiogroup" aria-label={food.variantPromptDe ?? 'Variante'}>
@@ -338,7 +390,9 @@ export function ConfirmationView({
                   onClick={() => handleSelectPortion(portion.label, portion.grams)}
                 >
                   <span className="portion-btn-label">{portion.label}</span>
-                  <span className="portion-btn-grams">{portion.grams} g</span>
+                  <span className="portion-btn-grams">
+                    {portion.grams} {measureUnit}
+                  </span>
                   {portion.description && (
                     <span className="portion-btn-desc">{portion.description}</span>
                   )}
@@ -373,7 +427,8 @@ export function ConfirmationView({
           <div>
             <div className="quantity-label">Anzahl</div>
             <div className="quantity-sub">
-              {quantity} × {singleGrams} g = {Math.round(singleGrams * quantity)} g
+              {quantity} × {singleGrams} {measureUnit} = {Math.round(singleGrams * quantity)}{' '}
+              {measureUnit}
             </div>
           </div>
           <div className="stepper-control">
@@ -408,7 +463,7 @@ export function ConfirmationView({
         <div className="slider-block">
           <div className="slider-header">
             <label htmlFor="grams-slider" className="slider-label">
-              Fein einstellen (Gesamtgewicht)
+              {isLiquid ? 'Fein einstellen (Gesamtmenge)' : 'Fein einstellen (Gesamtgewicht)'}
             </label>
             <span className="grams-inline-input">
               <input
@@ -416,7 +471,7 @@ export function ConfirmationView({
                 min={1}
                 max={2000}
                 inputMode="numeric"
-                aria-label="Gramm eingeben"
+                aria-label={isLiquid ? 'Milliliter eingeben' : 'Gramm eingeben'}
                 value={gramsInputText}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -431,7 +486,7 @@ export function ConfirmationView({
                   }
                 }}
               />
-              <span>g</span>
+              <span>{measureUnit}</span>
             </span>
           </div>
           <input
@@ -450,6 +505,40 @@ export function ConfirmationView({
           />
         </div>
       </div>
+
+      {/* Optional 1-tap Aufstrich add-ons for bread / baked goods */}
+      {supportsSpreads && (
+        <div className="card addon-section">
+          <h2 className="control-section-title" style={{ marginBottom: 0 }}>
+            <span>Dazu gegessen?</span>
+            {addonCarbsGrams > 0 && (
+              <span className="badge badge-teal">
+                +{formatDecimalDe(calculateUnits(addonCarbsGrams, unitMode))} {unitMode}
+              </span>
+            )}
+          </h2>
+          <div className="addon-chips-row" role="group" aria-label="Optionale Aufstriche">
+            {SPREAD_ADDONS.map((addon) => {
+              const active = selectedAddonIds.includes(addon.id);
+              const delta = calculateUnits(addon.carbsGrams, unitMode);
+              return (
+                <button
+                  key={addon.id}
+                  type="button"
+                  aria-pressed={active}
+                  className={`addon-chip ${active ? 'active' : ''}`}
+                  onClick={() => handleToggleAddon(addon.id)}
+                >
+                  <span>+ {addon.label}</span>
+                  <span className="addon-chip-delta">
+                    +{formatDecimalDe(delta)} {unitMode}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Actions */}
       <button

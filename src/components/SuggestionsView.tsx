@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -11,19 +11,13 @@ import {
   ScanText,
   Search,
   Sparkles,
-  X,
 } from 'lucide-react';
-import {
-  FOOD_CATEGORY_LABELS,
-  FOOD_MAP,
-  FOOD_PACKS,
-  getFoodsByPacks,
-} from '../data/foods.ts';
+import { FOOD_CATEGORY_LABELS, FOOD_MAP } from '../data/foods.ts';
 import type {
   AnalysisMode,
   BarcodeResult,
+  FoodCategory,
   FoodItem,
-  FoodPackId,
   OcrNutritionResult,
   UnitMode,
   VisionCandidate,
@@ -40,8 +34,8 @@ interface SuggestionsViewProps {
   result: AnalysisResult | null;
   error: string | null;
   unitMode: UnitMode;
-  enabledPacks: FoodPackId[];
   onSelectFood: (food: FoodItem, source: 'vision' | 'manual', confidence?: number) => void;
+  onOpenBrowse: (initialCategory: FoodCategory | 'all' | 'bls') => void;
   onConfirmNutrition: (payload: {
     name: string;
     source: 'barcode' | 'ocr';
@@ -72,15 +66,13 @@ export function SuggestionsView({
   result,
   error,
   unitMode,
-  enabledPacks,
   onSelectFood,
+  onOpenBrowse,
   onConfirmNutrition,
   onSwitchMode,
   onNewPhoto,
 }: SuggestionsViewProps) {
   const [showMoreCandidates, setShowMoreCandidates] = useState(false);
-  const [showSearchModal, setShowSearchModal] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [showRawOcr, setShowRawOcr] = useState(false);
   const [editedKh, setEditedKh] = useState<string>(() => {
     const detectedKh =
@@ -92,18 +84,6 @@ export function SuggestionsView({
     return detectedKh !== undefined && Number.isFinite(detectedKh) ? String(detectedKh) : '';
   });
 
-  useEffect(() => {
-    if (!showSearchModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setShowSearchModal(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showSearchModal]);
-
   const parsedEditedKh = useMemo(() => {
     const normalized = editedKh.replace(',', '.').trim();
     if (!normalized) return undefined;
@@ -111,24 +91,6 @@ export function SuggestionsView({
     if (!Number.isFinite(num) || num < 0 || num > 100) return undefined;
     return Math.round(num * 10) / 10;
   }, [editedKh]);
-
-  const activeFoods = useMemo(() => getFoodsByPacks(enabledPacks), [enabledPacks]);
-
-  const packBadgeMap = useMemo(
-    () => Object.fromEntries(FOOD_PACKS.map((p) => [p.id, p.badge])) as Record<FoodPackId, string>,
-    []
-  );
-
-  const filteredFoods = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return activeFoods;
-    return activeFoods.filter(
-      (item) =>
-        item.nameDe.toLowerCase().includes(q) ||
-        FOOD_CATEGORY_LABELS[item.category].toLowerCase().includes(q) ||
-        (item.aliasesDe?.some((alias) => alias.toLowerCase().includes(q)) ?? false)
-    );
-  }, [activeFoods, searchQuery]);
 
   const adjustKh = (delta: number) => {
     const current = parsedEditedKh ?? 0;
@@ -141,6 +103,7 @@ export function SuggestionsView({
       ? candidates.slice(0, 5)
       : candidates.slice(0, 3);
     const hasMore = candidates.length > 3 && !showMoreCandidates;
+    const topCategory = candidates[0]?.category;
 
     return (
       <div className="view-stack">
@@ -187,27 +150,39 @@ export function SuggestionsView({
           </div>
         )}
 
-        <div className="secondary-actions-row">
-          {hasMore && (
+        <div className="more-browse-stack">
+          {topCategory && (
+            <button
+              type="button"
+              className="more-category-btn"
+              onClick={() => onOpenBrowse(topCategory)}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span>Mehr aus {FOOD_CATEGORY_LABELS[topCategory]}</span>
+              </span>
+              <ChevronRight size={17} aria-hidden="true" />
+            </button>
+          )}
+
+          <div className="secondary-actions-row">
+            {hasMore && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowMoreCandidates(true)}
+              >
+                2 weitere Vorschläge
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => setShowMoreCandidates(true)}
+              onClick={() => onOpenBrowse('all')}
             >
-              2 weitere Vorschläge
+              <Search size={16} />
+              Alle Kategorien &amp; BLS 4.0 durchsuchen
             </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              setSearchQuery('');
-              setShowSearchModal(true);
-            }}
-          >
-            <Search size={16} />
-            Nicht dabei? Kurz suchen
-          </button>
+          </div>
         </div>
 
         <button
@@ -672,13 +647,10 @@ export function SuggestionsView({
           <button
             type="button"
             className="btn btn-primary btn-block"
-            onClick={() => {
-              setSearchQuery('');
-              setShowSearchModal(true);
-            }}
+            onClick={() => onOpenBrowse('all')}
           >
             <Search size={18} />
-            Lebensmittel kurz suchen
+            Alle Kategorien &amp; BLS 4.0 durchsuchen
           </button>
         </div>
       )}
@@ -690,85 +662,6 @@ export function SuggestionsView({
           {result.route === 'barcode' && result.barcode && renderBarcodeResult(result.barcode)}
           {result.route === 'label' && result.ocr && renderOcrResult(result.ocr)}
         </>
-      )}
-
-      {/* On-demand simple search overlay */}
-      {showSearchModal && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="search-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowSearchModal(false);
-          }}
-        >
-          <div className="modal-sheet">
-            <div className="modal-header">
-              <h2 id="search-modal-title" className="modal-title">
-                <Search size={19} color="var(--primary)" />
-                Kurz suchen
-              </h2>
-              <button
-                type="button"
-                className="modal-close"
-                aria-label="Suche schließen"
-                onClick={() => setShowSearchModal(false)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <div className="search-input-wrap">
-                <Search size={18} className="search-input-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  className="search-input"
-                  placeholder="z. B. Apfel, Brezel, Praline…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-
-              {filteredFoods.length === 0 ? (
-                <div className="empty-state">Kein passendes Lebensmittel gefunden.</div>
-              ) : (
-                <div className="search-list">
-                  {filteredFoods.map((food) => (
-                    <button
-                      key={food.id}
-                      type="button"
-                      className="search-item"
-                      onClick={() => {
-                        setShowSearchModal(false);
-                        onSelectFood(food, 'manual');
-                      }}
-                    >
-                      <span style={{ fontSize: 22 }} aria-hidden="true">
-                        {getFoodEmoji(food.id, food.category)}
-                      </span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span>{food.nameDe}</span>
-                          {food.pack !== 'de-core' && (
-                            <span className="badge badge-neutral" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                              {packBadgeMap[food.pack]}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                          {FOOD_CATEGORY_LABELS[food.category]} ·{' '}
-                          {formatDecimalDe(food.khPer100g)} g KH / 100 g
-                        </div>
-                      </div>
-                      <ChevronRight size={18} color="var(--text-muted)" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
       )}
     </section>
   );

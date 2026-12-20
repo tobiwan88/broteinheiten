@@ -1,14 +1,25 @@
-import type { FoodItem, FoodPackId, FoodPackMeta } from '../types/index.ts';
+import type { FoodCategory, FoodItem, FoodPackId, FoodPackMeta } from '../types/index.ts';
+import { DRINKS } from './drinks.ts';
+import { AUSWAERTS_FOODS } from './packs/auswaerts.ts';
 import { EAST_EUROPE_FOODS } from './packs/eastEurope.ts';
+
+export { AUSWAERTS_FOODS, DRINKS, EAST_EUROPE_FOODS };
 
 export const FOOD_PACKS: FoodPackMeta[] = [
   {
     id: 'de-core',
     nameDe: 'Deutschland Basis',
-    descriptionDe: '42 kuratierte Alltags-Lebensmittel (Obst, Gemüse, Backwaren, Snacks & Beilagen)',
+    descriptionDe: '42 Alltags-Lebensmittel + 12 Getränke (Obst, Gemüse, Backwaren, Snacks & Beilagen)',
     badge: 'DE',
     defaultEnabled: true,
     required: true,
+  },
+  {
+    id: 'de-auswaerts',
+    nameDe: 'Zu Gast & Auswärts',
+    descriptionDe: '29 Klassiker für Café, Restaurant, Imbiss & Gäste-Snacks (Döner, Schnitzel, Kuchen, Spätzle …)',
+    badge: 'GAST',
+    defaultEnabled: true,
   },
   {
     id: 'east-europe',
@@ -40,7 +51,7 @@ export function normalizeEnabledPacks(enabledPacks: readonly FoodPackId[]): Food
  * KH- und Zuckerwerte orientieren sich an üblichen Durchschnittswerten (BLS / DGE / Hersteller-Mittel).
  * Alle Werte sind Richtwerte zur schnellen Schätzung von BE (12 g KH) bzw. KE (10 g KH).
  */
-const DE_CORE_FOODS: FoodItem[] = [
+export const DE_CORE_FOODS: FoodItem[] = [
   // ─── OBST (10) ───────────────────────────────────────────────────────────────
   {
     id: 'apfel',
@@ -353,7 +364,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'stueck-kuchen',
     nameDe: 'Stück Kuchen',
-    category: 'backwaren',
+    category: 'kuchen',
     pack: 'de-core',
     khPer100g: 44.0,
     sugarPer100g: 26.0,
@@ -703,7 +714,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'tomate',
     nameDe: 'Tomate',
-    category: 'herzhaft',
+    category: 'gemuese',
     pack: 'de-core',
     aliasesDe: ['Cocktailtomate', 'Strauchtomate'],
     khPer100g: 2.6,
@@ -722,7 +733,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'gurke',
     nameDe: 'Gurke / Salatgurke',
-    category: 'herzhaft',
+    category: 'gemuese',
     pack: 'de-core',
     aliasesDe: ['Salatgurke', 'Schlangengurke'],
     khPer100g: 1.8,
@@ -741,7 +752,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'karotte',
     nameDe: 'Karotte / Möhre',
-    category: 'herzhaft',
+    category: 'gemuese',
     pack: 'de-core',
     aliasesDe: ['Möhre', 'Mohrrübe', 'Wurzel'],
     khPer100g: 4.8,
@@ -760,7 +771,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'paprika',
     nameDe: 'Paprika',
-    category: 'herzhaft',
+    category: 'gemuese',
     pack: 'de-core',
     aliasesDe: ['Gemüsepaprika', 'Spitzpaprika'],
     khPer100g: 4.5,
@@ -779,7 +790,7 @@ const DE_CORE_FOODS: FoodItem[] = [
   {
     id: 'avocado',
     nameDe: 'Avocado',
-    category: 'herzhaft',
+    category: 'gemuese',
     pack: 'de-core',
     khPer100g: 0.4,
     sugarPer100g: 0.4,
@@ -884,20 +895,36 @@ const DE_CORE_FOODS: FoodItem[] = [
   },
 ];
 
-export const FOODS: FoodItem[] = [...DE_CORE_FOODS, ...EAST_EUROPE_FOODS];
+export const FOODS: FoodItem[] = [
+  ...DE_CORE_FOODS,
+  ...AUSWAERTS_FOODS,
+  ...EAST_EUROPE_FOODS,
+  ...DRINKS,
+];
+
+export const VISION_FOODS: FoodItem[] = FOODS.filter((item) => item.visionEnabled !== false);
 
 export function getFoodsByPacks(enabledPacks: FoodPackId[]): FoodItem[] {
   const active = new Set<FoodPackId>(normalizeEnabledPacks(enabledPacks));
   return FOODS.filter((item) => active.has(item.pack));
 }
 
+export function getVisionFoodsByPacks(enabledPacks: FoodPackId[]): FoodItem[] {
+  const active = new Set<FoodPackId>(normalizeEnabledPacks(enabledPacks));
+  return VISION_FOODS.filter((item) => active.has(item.pack));
+}
+
 export const FOOD_MAP: Record<string, FoodItem> = Object.fromEntries(
   FOODS.map((item) => [item.id, item])
 );
 
-export const FOOD_CATEGORY_LABELS: Record<FoodItem['category'], string> = {
+export const FOOD_CATEGORY_LABELS: Record<FoodCategory, string> = {
   obst: 'Obst',
+  gemuese: 'Gemüse',
   backwaren: 'Backwaren',
-  suessigkeiten: 'Süßigkeiten',
+  kuchen: 'Kuchen & Eis',
+  suessigkeiten: 'Süßes & Snacks',
   herzhaft: 'Herzhaftes & Beilagen',
+  auswaerts: 'Restaurant & Imbiss',
+  getraenke: 'Getränke',
 };

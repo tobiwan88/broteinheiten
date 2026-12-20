@@ -141,17 +141,17 @@ test('2. Deutsche Nährwerttabelle End-to-End: Tesseract.js v7 OCR erkennt 52 g 
 });
 
 test('3. Regional-Paket „Osteuropa / Russisch“ & Praline-Varianten-Rückfragen', async ({ page }) => {
-  // DE + Osteuropa (58) Chip prüfen & einmal umschalten
-  const regionChip = page.getByRole('button', { name: /DE \+ Osteuropa \(58\)|DE Basis \(42\)/ });
-  await expect(regionChip).toContainText('DE + Osteuropa (58)');
+  // Kompakte Paket-Chips prüfen (ohne starre Anzahlen) & einmal umschalten
+  const auswaertsChip = page.getByRole('button', { name: /Zu Gast \/ Auswärts/ });
+  await expect(auswaertsChip).toHaveAttribute('aria-pressed', 'true');
+
+  const regionChip = page.getByRole('button', { name: /Osteuropa/ });
   await expect(regionChip).toHaveAttribute('aria-pressed', 'true');
 
   await regionChip.click();
-  await expect(regionChip).toContainText('DE Basis (42)');
   await expect(regionChip).toHaveAttribute('aria-pressed', 'false');
 
   await regionChip.click();
-  await expect(regionChip).toContainText('DE + Osteuropa (58)');
   await expect(regionChip).toHaveAttribute('aria-pressed', 'true');
 
   // Quick-Pick "Praline" öffnen
@@ -239,4 +239,49 @@ test('4. Live-Webcam-Sucher & Labor-Panel (Benchmarks & Cache-Status)', async ({
   await expect(firstBench).toBeVisible();
   await expect(firstBench).toContainText(/Gesamt:\s*\d+\s*ms/);
   await expect(firstBench).not.toContainText('Fehler:');
+});
+
+test('5. 1-Tap-Getränke (ml, Normal vs. Zero) & Kategorien-/BLS-4.0-Sheet', async ({ page }) => {
+  // 1-Tap "Getränk" öffnen
+  await page.getByRole('button', { name: /Getränk/ }).click();
+  const drinksDialog = page.getByRole('dialog', { name: /Getränk wählen/ });
+  await expect(drinksDialog).toBeVisible();
+
+  // Cola / Limonade wählen → Schritt 3 mit ml-Angaben
+  await drinksDialog.locator('.browse-row').filter({ hasText: 'Cola / Limonade' }).first().click();
+  await expect(page.getByLabel('Schritt 3: Ergebnis bestätigen')).toBeVisible();
+  await expect(page.locator('.hero-be-meta')).toContainText('330 ml');
+  await expect(page.locator('.hero-be-unit')).toHaveText('BE');
+  // Normal (330 ml × 10,6 g/100 ml = 35,0 g KH → 2,9 BE)
+  await expect(page.locator('.hero-be-value')).toHaveText('2,9');
+  await expect(page.locator('.hero-be-sub')).toContainText('35,0 g Kohlenhydrate');
+
+  // Wechsel zu Zero / Light → 0,0 BE
+  await page.getByRole('radio', { name: /Zero \/ Light/ }).click();
+  await expect(page.locator('.hero-be-value')).toHaveText('0,0');
+  await expect(page.locator('.hero-be-sub')).toContainText('0,0 g Kohlenhydrate');
+
+  // Zurück zu Schritt 1 & "Kategorien & BLS 4.0" öffnen
+  await page.getByRole('button', { name: 'Neues Foto' }).click();
+  await expect(page.getByRole('heading', { name: 'Wie viele BE sind das?' })).toBeVisible();
+
+  await page.getByRole('button', { name: /Kategorien & BLS 4\.0/ }).click();
+  const browseDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
+  await expect(browseDialog).toBeVisible();
+
+  // Auf Tab "BLS 4.0" wechseln und nach einem Hintergrund-Lebensmittel suchen
+  await browseDialog.getByRole('tab', { name: /BLS 4\.0/ }).click();
+  const searchInput = browseDialog.getByLabel('Lebensmittel oder Getränke suchen');
+  await searchInput.fill('Pumpernickel');
+
+  const blsRow = browseDialog.locator('.browse-row').filter({ hasText: 'Pumpernickel' }).first();
+  await expect(blsRow).toBeVisible({ timeout: 10_000 });
+  await expect(blsRow).toContainText('BLS 4.0');
+  await blsRow.click();
+
+  // Schritt 3 zeigt deterministische BE-Anzeige (50 g × 37,5 g/100 g = 18,8 g KH → 1,6 BE)
+  await expect(page.getByLabel('Schritt 3: Ergebnis bestätigen')).toBeVisible();
+  await expect(page.locator('.hero-be-unit')).toHaveText('BE');
+  await expect(page.locator('.hero-be-value')).toHaveText('1,6');
+  await expect(page.locator('.hero-be-sub')).toContainText('18,8 g Kohlenhydrate');
 });

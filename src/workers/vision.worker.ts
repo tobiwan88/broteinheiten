@@ -2,7 +2,7 @@
 
 import type * as OrtModule from 'onnxruntime-web';
 import * as ortWasm from 'onnxruntime-web/wasm';
-import { DEFAULT_ENABLED_PACKS, getFoodsByPacks } from '../data/foods.ts';
+import { DEFAULT_ENABLED_PACKS, getVisionFoodsByPacks } from '../data/foods.ts';
 import { fetchModelWithCache } from '../lib/cache.ts';
 import type {
   ExecutionBackend,
@@ -377,7 +377,7 @@ async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
     const labelSimilarity = Math.round(dot(embedding, embeddings.labelAnchor) * 10000) / 10000;
     const foodSimilarity = Math.round(dot(embedding, embeddings.foodAnchor) * 10000) / 10000;
 
-    const activeFoods = getFoodsByPacks(enabledPacks ?? DEFAULT_ENABLED_PACKS);
+    const activeFoods = getVisionFoodsByPacks(enabledPacks ?? DEFAULT_ENABLED_PACKS);
     const rawSims: { food: (typeof activeFoods)[number]; similarity: number }[] = [];
     for (const food of activeFoods) {
       const vec = embeddings.items[food.id];

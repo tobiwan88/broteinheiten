@@ -1,4 +1,12 @@
-export type FoodCategory = 'obst' | 'backwaren' | 'suessigkeiten' | 'herzhaft';
+export type FoodCategory =
+  | 'obst'
+  | 'gemuese'
+  | 'backwaren'
+  | 'kuchen'
+  | 'suessigkeiten'
+  | 'herzhaft'
+  | 'auswaerts'
+  | 'getraenke';
 
 export type AnalysisMode = 'auto' | 'label' | 'food';
 
@@ -10,7 +18,7 @@ export type RouteTarget = 'barcode' | 'label' | 'food';
 
 export type UnitMode = 'BE' | 'KE';
 
-export type FoodPackId = 'de-core' | 'east-europe';
+export type FoodPackId = 'de-core' | 'de-auswaerts' | 'east-europe';
 
 export interface FoodPackMeta {
   id: FoodPackId;
@@ -47,6 +55,21 @@ export interface FoodItem {
   portions: FoodPortion[];
   variants?: FoodVariant[];
   variantPromptDe?: string;
+  /** Default true; set false for drinks/glasses so they do not pollute camera ranking */
+  visionEnabled?: boolean;
+  /** True for beverages / liquids (enables ml labels and glass portion hints) */
+  isLiquid?: boolean;
+}
+
+export interface BlsEntry {
+  code: string;
+  nameDe: string;
+  category: FoodCategory;
+  khPer100g: number;
+  sugarPer100g?: number;
+  kcalPer100g?: number;
+  isLiquid?: boolean;
+  aliases?: string[];
 }
 
 export interface BarcodeResult {

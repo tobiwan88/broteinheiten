@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "copy-assets": "node scripts/copy-assets.mjs",
     "build:embeddings": "node scripts/build-embeddings.mjs",
+    "import:bls4": "node scripts/import-bls4.mjs",
     "postinstall": "node scripts/copy-assets.mjs"
   },
   "dependencies": {

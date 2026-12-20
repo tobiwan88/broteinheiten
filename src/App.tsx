@@ -3,6 +3,7 @@ import { Check, ChevronRight, FlaskConical } from 'lucide-react';
 import type {
   AnalysisMode,
   ExecutionBackend,
+  FoodCategory,
   FoodItem,
   FoodPackId,
   MealEntry,
@@ -19,10 +20,12 @@ import {
   ConfirmationView,
   type ConfirmationSubject,
 } from './components/ConfirmationView.tsx';
+import { CategoryBrowseModal } from './components/CategoryBrowseModal.tsx';
 import { MealSummaryModal } from './components/MealSummaryModal.tsx';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel.tsx';
 
 type AppStep = 'capture' | 'suggestions' | 'confirm';
+type BrowseCategory = FoodCategory | 'all' | 'bls';
 
 const STORAGE_KEYS = {
   unitMode: 'be_unit_mode',
@@ -135,6 +138,10 @@ export default function App() {
   const [mealEntries, setMealEntries] = useState<MealEntry[]>(readStoredMeal);
   const [showMealModal, setShowMealModal] = useState(false);
   const [showDiagModal, setShowDiagModal] = useState(false);
+  const [browseModal, setBrowseModal] = useState<{
+    open: boolean;
+    initialCategory: BrowseCategory;
+  }>({ open: false, initialCategory: 'all' });
   const [crashMarker, setCrashMarker] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -291,8 +298,17 @@ export default function App() {
   );
 
   const handleQuickPickFood = useCallback((food: FoodItem) => {
+    setBrowseModal((prev) => (prev.open ? { ...prev, open: false } : prev));
     setSelectedSubject({ kind: 'food', food, source: 'manual' });
     setStep('confirm');
+  }, []);
+
+  const handleOpenBrowse = useCallback((initialCategory: BrowseCategory = 'all') => {
+    setBrowseModal({ open: true, initialCategory });
+  }, []);
+
+  const handleCloseBrowse = useCallback(() => {
+    setBrowseModal((prev) => ({ ...prev, open: false }));
   }, []);
 
   const handleSelectFoodFromSuggestions = useCallback(
@@ -459,6 +475,7 @@ export default function App() {
             onTogglePack={handleTogglePack}
             onImageSelected={handleImageSelected}
             onQuickPickFood={handleQuickPickFood}
+            onOpenBrowse={handleOpenBrowse}
             crashMarker={crashMarker}
             onDismissCrashMarker={handleDismissCrashMarker}
           />
@@ -474,8 +491,8 @@ export default function App() {
             result={analysisResult}
             error={analysisError}
             unitMode={unitMode}
-            enabledPacks={enabledPacks}
             onSelectFood={handleSelectFoodFromSuggestions}
+            onOpenBrowse={handleOpenBrowse}
             onConfirmNutrition={handleConfirmNutrition}
             onSwitchMode={handleSwitchMode}
             onNewPhoto={handleNewPhoto}
@@ -527,6 +544,18 @@ export default function App() {
           <Check size={16} color="#5eead4" />
           <span>{toast}</span>
         </div>
+      )}
+
+      {browseModal.open && (
+        <CategoryBrowseModal
+          key={browseModal.initialCategory}
+          open={browseModal.open}
+          initialCategory={browseModal.initialCategory}
+          enabledPacks={enabledPacks}
+          unitMode={unitMode}
+          onSelectFood={handleQuickPickFood}
+          onClose={handleCloseBrowse}
+        />
       )}
 
       {showMealModal && (
