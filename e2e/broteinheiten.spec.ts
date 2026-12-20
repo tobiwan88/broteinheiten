@@ -88,12 +88,11 @@ test('1. Food-Vision End-to-End (Auto-Mode): Apfel & Banane über MobileCLIP2-S0
   await expect(page.locator('.hero-be-value')).toHaveText('1,9');
   await expect(page.locator('.hero-be-sub')).toContainText('22,8 g Kohlenhydrate');
 
-  // Bestätigen & Mahlzeit-Footer prüfen
+  // Bestätigen → springt direkt zurück zur Kamera & zeigt die schwebende Mahlzeit-Pill
   await page.getByRole('button', { name: /Bestätigen · 1,9 BE/ }).click();
-  await expect(page.getByText(/Mahlzeit:\s*1,9 BE\s*\(1 Teil\)/)).toBeVisible();
+  await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · 1,9 BE \(1 Teil\)/);
 
-  // + Weiteres hinzufügen → zurück zur Kamera → Banane hochladen (warmes Modell!)
-  await page.getByRole('button', { name: /Weiteres hinzufügen/ }).click();
+  // Direkt nächstes Foto (Banane) hochladen (warmes Modell!)
   await page.locator('input[type="file"][aria-label="Foto aus Mediathek wählen"]').first().setInputFiles(path.join(FIXTURES_DIR, 'banana.jpg'));
   await expect(page.getByRole('heading', { name: 'Was ist das?' })).toBeVisible({ timeout: 60_000 });
 

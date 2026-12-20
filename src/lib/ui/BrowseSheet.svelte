@@ -173,42 +173,6 @@
 				</button>
 			</header>
 
-			<div class="browse-controls">
-				<div class="search-field">
-					<Search size={16} />
-					<input
-						type="search"
-						aria-label="Lebensmittel oder Getränke suchen"
-						placeholder="Suchen (z. B. Apfelschorle, Pumpernickel)…"
-						bind:value={query}
-					/>
-					{#if query}
-						<button
-							type="button"
-							class="search-clear"
-							aria-label="Suche leeren"
-							onclick={() => (query = '')}
-						>
-							<X size={14} />
-						</button>
-					{/if}
-				</div>
-
-				<div class="tabs-scroll" role="tablist" aria-label="Kategorien">
-					{#each TABS as tab (tab.id)}
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeTab === tab.id}
-							class="tab-pill"
-							onclick={() => (activeTab = tab.id)}
-						>
-							{tab.label}
-						</button>
-					{/each}
-				</div>
-			</div>
-
 			<div class="sheet-body browse-body">
 				{#if activeTab === 'bls' && blsLoading}
 					<p class="status-note">BLS 4.0 wird geladen…</p>
@@ -238,13 +202,49 @@
 					</div>
 				{/if}
 			</div>
+
+			<div class="browse-controls">
+				<div class="tabs-scroll" role="tablist" aria-label="Kategorien">
+					{#each TABS as tab (tab.id)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeTab === tab.id}
+							class="tab-pill"
+							onclick={() => (activeTab = tab.id)}
+						>
+							{tab.label}
+						</button>
+					{/each}
+				</div>
+
+				<div class="search-field">
+					<Search size={16} />
+					<input
+						type="search"
+						aria-label="Lebensmittel oder Getränke suchen"
+						placeholder="Suchen (z. B. Apfelschorle, Pumpernickel)…"
+						bind:value={query}
+					/>
+					{#if query}
+						<button
+							type="button"
+							class="search-clear"
+							aria-label="Suche leeren"
+							onclick={() => (query = '')}
+						>
+							<X size={14} />
+						</button>
+					{/if}
+				</div>
+			</div>
 		</div>
 	</div>
 {/if}
 
 <style>
 	.browse-sheet {
-		height: min(86dvh, 760px);
+		height: min(64dvh, 560px);
 		background: var(--sheet-bg, #f6f5f1);
 		color: var(--sheet-text, #1b2326);
 		border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
@@ -274,8 +274,9 @@
 	}
 
 	.browse-controls {
-		padding: 12px 20px 10px;
-		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		padding: 10px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		background: var(--sheet-bg, #f6f5f1);
 		display: flex;
 		flex-direction: column;
 		gap: 10px;

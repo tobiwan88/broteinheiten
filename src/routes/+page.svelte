@@ -21,6 +21,9 @@
 	let hasActiveSheet = $derived(
 		sessionStore.step !== 'capture' || browseOpen || mealOpen || labOpen
 	);
+	let mealTotal = $derived(
+		settingsStore.unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe
+	);
 
 	function showToast(message: string) {
 		toastMessage = message;
@@ -63,6 +66,7 @@
 		mealStore.add(entry);
 		const unitMode = settingsStore.unitMode;
 		const val = unitMode === 'BE' ? entry.be : entry.ke;
+		sessionStore.reset();
 		showToast(`${entry.name} (+${formatDecimalDe(val)} ${unitMode}) hinzugefügt`);
 	}
 
@@ -115,6 +119,16 @@
 	<MealSheet open={mealOpen} onClose={() => (mealOpen = false)} />
 	<ObservabilitySheet open={labOpen} onClose={() => (labOpen = false)} />
 
+	{#if mealStore.count > 0 && !hasActiveSheet}
+		<button
+			type="button"
+			class="camera-meal-pill tabular"
+			onclick={() => (mealOpen = true)}
+		>
+			Mahlzeit · {formatDecimalDe(mealTotal)} {settingsStore.unitMode} ({mealStore.count} {mealStore.count === 1 ? 'Teil' : 'Teile'})
+		</button>
+	{/if}
+
 	{#if toastMessage}
 		<div class="optic-toast" role="status" aria-live="polite">{toastMessage}</div>
 	{/if}
@@ -146,5 +160,28 @@
 		border: 1px solid var(--glass-border);
 		white-space: nowrap;
 		pointer-events: none;
+	}
+
+	.camera-meal-pill {
+		position: fixed;
+		right: 16px;
+		bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+		z-index: 30;
+		padding: 8px 14px;
+		min-height: 36px;
+		border-radius: var(--radius-pill);
+		background: var(--glass-bg);
+		border: 1px solid var(--glass-border);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 600;
+		backdrop-filter: var(--glass-blur);
+		-webkit-backdrop-filter: var(--glass-blur);
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+		cursor: pointer;
+	}
+
+	.camera-meal-pill:active {
+		transform: scale(0.97);
 	}
 </style>

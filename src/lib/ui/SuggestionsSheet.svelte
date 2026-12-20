@@ -349,7 +349,7 @@
 		width: 100%;
 		max-width: 560px;
 		margin: 0 auto;
-		max-height: min(74dvh, 620px);
+		max-height: min(58dvh, 520px);
 		display: flex;
 		flex-direction: column;
 		background: var(--sheet-bg, #f6f5f1);
