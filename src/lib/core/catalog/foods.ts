@@ -720,9 +720,10 @@ export const DE_CORE_FOODS: FoodItem[] = [
     khPer100g: 16.0,
     sugarPer100g: 12.5,
     promptsEn: [
-      'a photo of a bright orange persimmon kaki sharon fruit',
-      'a person holding a whole orange kaki persimmon fruit in hand',
-      'a close-up of a ripe orange persimmon fruit with green leafy calyx',
+      'a photo of a persimmon',
+      'a photo of a ripe orange persimmon fruit',
+      'a whole fuyu persimmon fruit held in hand',
+      'a close-up of a smooth orange persimmon fruit on a table',
     ],
     portions: [
       { label: 'Klein', grams: 130, description: '1 kleine Kaki (ca. 1,7 BE)' },
