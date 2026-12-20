@@ -1,7 +1,13 @@
 // Fetch real-world food & non-food photos for the MobileCLIP2 vision benchmark into
 // .cache/vision-bench/images/ + manifest.json. Local e2e fixtures are copied; the rest
 // are Wikimedia Commons photos (verified File: titles first, API search as fallback).
-// Usage: node scripts/bench/fetch-vision-benchmark.mjs [--force]
+// Default is the 42-photo curated set (DE everyday + RU/East-Europe + 8 non-food).
+// --scale=10 appends a ~10x bulk set via the HuggingFace datasets-server rows API:
+// 25 cleanly-mapped ethz/food101 classes x12 photos (bucket `food101-real`) plus
+// 14 allowlisted non-food tiny-imagenet classes x4 photos (`non-food-bulk`), for
+// 42 + 300 + 56 = 398 photos total. All bulk images are cached on disk by id, so
+// re-runs without --force do not re-download.
+// Usage: node scripts/bench/fetch-vision-benchmark.mjs [--scale=10] [--force]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +21,22 @@ const benchDir = path.join(rootDir, '.cache', 'vision-bench');
 const IMG_DIR = path.join(benchDir, 'images');
 const MANIFEST_PATH = path.join(benchDir, 'manifest.json');
 const force = process.argv.includes('--force');
+// --scale=<n>: n>=10 enables the HF bulk set (see header); default 1 = curated only.
+const scale = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--scale='));
+  if (!arg) return 1;
+  const n = Number(arg.slice('--scale='.length));
+  if (!Number.isFinite(n) || n < 1) { console.error(`[vision-bench:fetch] invalid --scale "${arg}" (expected e.g. --scale=10)`); process.exit(1); }
+  return n;
+})();
+const BULK = scale >= 10;
+const HF_ROWS_URL = 'https://datasets-server.huggingface.co/rows';
+const FOOD101_PER_CLASS = 12; // 25 classes x 12 = 300 photos
+const FOOD101_SPARE = 4; // extra candidates per class so a failed download still leaves 12
+const NONFOOD_BULK_PER_CLASS = 4; // 14 classes x 4 = 56 photos
+const NONFOOD_BULK_SPARE = 2;
+const FOOD101_MIN_BYTES = 8 * 1024; // Food-101 images are 512px-side JPEGs
+const TINY_MIN_BYTES = 1024; // tiny-imagenet images are 64x64 JPEGs (~1-6 KB) — the curated 15 KB floor would reject them all
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -140,6 +162,65 @@ const CONCEPTS = [
     fallbackTitles: ['File:Empty tables under pendant light.jpg', 'File:Table et bancs02.jpg'] },
 ];
 
+// --- Bulk set (--scale=10) ---------------------------------------------------
+// ethz/food101 `validation` class -> food-embeddings.json ids. ONLY classes with a
+// genuine matching id are mapped (every expectedId is validated against
+// food-embeddings.json below; the embeddings hold exact ids such as `kugel-eis`,
+// `bratwurst-broetchen`, `stueck-kuchen` — there is no generic `salat`, `eis`,
+// `hotdog`, `wurst`, `pudding` or `schokokuchen`, so caesar/greek salads,
+// chocolate_mousse/panna_cotta, tiramisu, steak/grilled_salmon, tacos/nachos etc.
+// are deliberately NOT mapped rather than forced onto a wrong id).
+const FOOD101_MAP = {
+  pizza: ['pizza'],
+  hamburger: ['burger'],
+  french_fries: ['pommes'],
+  spaghetti_bolognese: ['nudeln'],
+  spaghetti_carbonara: ['nudeln'],
+  lasagna: ['lasagne'],
+  macaroni_and_cheese: ['nudeln'],
+  waffles: ['waffel'],
+  pancakes: ['pfannkuchen', 'bliny'],
+  apple_pie: ['apfelkuchen', 'stueck-kuchen'],
+  cheesecake: ['kaesekuchen'],
+  chocolate_cake: ['stueck-kuchen', 'sahnetorte'], // no `schokokuchen` id — generic cake ids only
+  ice_cream: ['kugel-eis'],
+  donuts: ['berliner'],
+  dumplings: ['pelmeni', 'wareniki'],
+  gyoza: ['pelmeni', 'wareniki'],
+  sushi: ['sushi'],
+  fried_rice: ['reis'],
+  risotto: ['reis'],
+  hot_dog: ['bratwurst-broetchen'], // sausage in a roll — the closest genuine id (no `hotdog` id)
+  pad_thai: ['gebratene-nudeln', 'nudeln'],
+  gnocchi: ['kloesse-knoedel'],
+  ravioli: ['maultaschen', 'pelmeni'],
+  cheese_plate: ['kaese'],
+  fish_and_chips: ['fischstaebchen', 'pommes'],
+};
+
+// zh-plus/tiny-imagenet `valid` non-food ALLOWLIST (synset id -> human name, per the
+// ImageNet synset_words mapping). Positive allowlist only: every food synset in the
+// 200 (guacamole, ice cream, ice lolly, drumstick, pretzel, mashed potato, cauliflower,
+// bell pepper, lemon, banana, pomegranate, meat loaf, pizza, potpie, espresso, mushroom,
+// orange, ...) and food-adjacent classes (beer/pop bottle, butcher shop, confectionery,
+// frying pan, wok, plate, teapot, wooden spoon, dining table) is excluded by omission.
+const NONFOOD_BULK_CLASSES = [
+  { wnid: 'n03085013', slug: 'computer-keyboard', name: 'computer keyboard' },
+  { wnid: 'n04099969', slug: 'rocking-chair', name: 'rocking chair' },
+  { wnid: 'n03637318', slug: 'lampshade', name: 'lampshade' },
+  { wnid: 'n06596364', slug: 'comic-book', name: 'comic book' },
+  { wnid: 'n04285008', slug: 'sports-car', name: 'sports car' },
+  { wnid: 'n03100240', slug: 'convertible', name: 'convertible' },
+  { wnid: 'n02917067', slug: 'bullet-train', name: 'bullet train' },
+  { wnid: 'n04146614', slug: 'school-bus', name: 'school bus' },
+  { wnid: 'n02094433', slug: 'yorkshire-terrier', name: 'Yorkshire terrier' },
+  { wnid: 'n02123045', slug: 'tabby-cat', name: 'tabby cat' },
+  { wnid: 'n02132136', slug: 'brown-bear', name: 'brown bear' },
+  { wnid: 'n02056570', slug: 'king-penguin', name: 'king penguin' },
+  { wnid: 'n02793495', slug: 'barn', name: 'barn' },
+  { wnid: 'n04311004', slug: 'steel-arch-bridge', name: 'steel arch bridge' },
+];
+
 // Titles matching these (lowercase substring) are never photos of the wanted subject.
 const DENY = ['moldy', 'linguistique', 'logo', 'diagram', 'dissection', 'polydactyly',
   'mutilated', 'tick', 'foot of', 'infant', 'flower', 'still life', 'painting',
@@ -152,13 +233,15 @@ function imageExt(buf) {
   return null;
 }
 
-function cachedFile(id) {
+function cachedFile(id, minBytes = MIN_BYTES) {
   for (const ext of ['.jpg', '.png', '.webp']) {
     const file = path.join(IMG_DIR, id + ext);
-    if (fs.existsSync(file) && fs.statSync(file).size >= MIN_BYTES) return { file, ext };
+    if (fs.existsSync(file) && fs.statSync(file).size >= minBytes) return { file, ext };
   }
   return null;
 }
+
+const relPath = (file) => path.relative(rootDir, file).split(path.sep).join('/');
 
 async function fetchOk(url, accept) {
   let lastErr;
@@ -223,22 +306,98 @@ async function titleCandidates(titles, extraDeny = []) {
   return titles.map((t) => { const p = byTitle.get(t); return p ? usableCandidate(p.title, p.imageinfo?.[0], extraDeny) : null; }).filter(Boolean);
 }
 
-async function downloadImage(url, id) {
+async function downloadImage(url, id, minBytes = MIN_BYTES) {
   if (!force) {
-    const hit = cachedFile(id);
+    const hit = cachedFile(id, minBytes);
     if (hit) return hit;
   }
   const buf = Buffer.from(await (await fetchOk(url, 'image/jpeg,image/png,image/webp')).arrayBuffer());
-  const ext = buf.length >= MIN_BYTES ? imageExt(buf) : null;
+  const ext = buf.length >= minBytes ? imageExt(buf) : null;
   if (!ext) return null;
   const file = path.join(IMG_DIR, id + ext);
   fs.writeFileSync(file, buf);
   return { file, ext };
 }
 
+// --- HuggingFace datasets-server bulk fetching --------------------------------
+// Pages of <=100 rows are fetched in parallel batches until every wanted class
+// reaches its quota (order-agnostic: works whether rows are class-sorted blocks
+// or shuffled). Returns Map<labelName, [{rowIdx, label, src}]> in row order.
+// Single-attempt fetch + own jittered retries: the datasets-server rate-limits
+// bursty parallel page scans (HTTP 429), so hfPage backs off generously instead
+// of relying on fetchOk's short Commons-oriented retry loop.
+async function hfPage(dataset, config, split, offset) {
+  const qs = new URLSearchParams({ dataset, config, split, offset: String(offset), length: '100' });
+  const url = `${HF_ROWS_URL}?${qs.toString()}`;
+  let lastErr;
+  for (let attempt = 1; attempt <= 12; attempt++) {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (res.status === 429) throw new Error('HTTP 429 rate-limited');
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 12) await sleep(Math.min(2500 * attempt, 20000) + Math.random() * 500);
+    }
+  }
+  throw lastErr;
+}
+
+async function scanHfClasses({ dataset, config, split, quotaByClass }) {
+  const byClass = new Map([...quotaByClass.keys()].map((c) => [c, []]));
+  const totalQuota = [...quotaByClass.values()].reduce((a, b) => a + b, 0);
+  const found = () => [...byClass.values()].reduce((a, arr) => a + arr.length, 0);
+  const done = () => found() >= totalQuota;
+  let scanned = 0;
+  let names = null;
+  const collect = (page) => {
+    if (!names) names = (page.features ?? []).find((f) => f.type?.names)?.type?.names ?? [];
+    scanned += page.rows?.length ?? 0;
+    for (const entry of page.rows ?? []) {
+      const labelName = names[entry.row?.label];
+      const bucket = byClass.get(labelName);
+      if (!bucket || bucket.length >= quotaByClass.get(labelName)) continue;
+      const src = entry.row?.image?.src;
+      if (src) bucket.push({ rowIdx: entry.row_idx, label: labelName, src });
+    }
+  };
+  const first = await hfPage(dataset, config, split, 0);
+  const total = first.num_rows_total ?? 0;
+  collect(first);
+  const offsets = [];
+  for (let o = 100; o < total; o += 100) offsets.push(o);
+  const BATCH = 4; // gentle: larger bursts trip the datasets-server 429 limiter
+  for (let i = 0; i < offsets.length && !done(); i += BATCH) {
+    const pages = await Promise.all(offsets.slice(i, i + BATCH).map((o) => hfPage(dataset, config, split, o)));
+    for (const page of pages) collect(page);
+    console.log(`[hf] ${dataset}:${split} scanned ${scanned}/${total} rows — ${found()}/${totalQuota} wanted candidates`);
+    await sleep(200);
+  }
+  console.log(`[hf] ${dataset}:${split} scan complete: ${scanned}/${total} rows, ${found()}/${totalQuota} candidates`);
+  return byClass;
+}
+
+// Run fn over items with bounded concurrency; results preserve input order.
+async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) || 1 }, worker));
+  return out;
+}
+
 function validateExpectedIds() {
   const items = JSON.parse(fs.readFileSync(path.join(rootDir, 'static/models/food-embeddings.json'), 'utf8')).items ?? {};
-  const all = [...LOCAL_FIXTURES, ...CONCEPTS];
+  const all = [
+    ...LOCAL_FIXTURES, ...CONCEPTS,
+    ...Object.entries(FOOD101_MAP).map(([cls, expectedIds]) => ({ id: `food101:${cls}`, expectedIds })),
+  ];
   const invalid = all.flatMap((c) => c.expectedIds.filter((id) => !(id in items)).map((id) => `${c.id}:${id}`));
   if (invalid.length) throw new Error(`expectedIds not in food-embeddings.json: ${invalid.join(', ')}`);
   return Object.keys(items).length;
@@ -312,10 +471,86 @@ async function main() {
     await sleep(1200);
   }
 
+  if (BULK) {
+    // -- Food-101 validation photos (bucket `food101-real`) --
+    console.log(`[hf] --scale=${scale}: scanning ethz/food101 validation for ${Object.keys(FOOD101_MAP).length} mapped classes (quota ${FOOD101_PER_CLASS}/class + ${FOOD101_SPARE} spare)`);
+    const foodQuota = new Map(Object.keys(FOOD101_MAP).map((c) => [c, FOOD101_PER_CLASS + FOOD101_SPARE]));
+    const foodByClass = await scanHfClasses({ dataset: 'ethz/food101', config: 'default', split: 'validation', quotaByClass: foodQuota });
+    const foodCandidates = [];
+    for (const [cls, expectedIds] of Object.entries(FOOD101_MAP)) {
+      foodByClass.get(cls).forEach((cand, idx) => {
+        foodCandidates.push({ ...cand, className: cls, expectedIds, id: `food101-${cls}-${String(idx + 1).padStart(2, '0')}` });
+      });
+    }
+    const foodResults = await pool(foodCandidates, 6, async (cand) => {
+      try {
+        const got = await downloadImage(cand.src, cand.id, FOOD101_MIN_BYTES);
+        return got ? { cand, file: got.file } : { cand, file: null };
+      } catch (err) {
+        console.warn(`[hf] ${cand.id} download failed (row ${cand.rowIdx}): ${err.message}`);
+        return { cand, file: null };
+      }
+    });
+    const foodTaken = new Map();
+    for (const r of foodResults) { // input order preserved by pool()
+      if (!r.file) continue;
+      const taken = foodTaken.get(r.cand.className) ?? 0;
+      if (taken >= FOOD101_PER_CLASS) continue;
+      foodTaken.set(r.cand.className, taken + 1);
+      items.push({
+        id: r.cand.id, label: r.cand.className, expectedIds: r.cand.expectedIds, bucket: 'food101-real',
+        localPath: relPath(r.file),
+        sourceUrl: `https://huggingface.co/datasets/ethz/food101 (split=validation row_idx=${r.cand.rowIdx} label=${r.cand.className})`,
+      });
+    }
+    for (const cls of Object.keys(FOOD101_MAP)) {
+      const taken = foodTaken.get(cls) ?? 0;
+      console.log(`[hf] food101 ${cls}: ${taken}/${FOOD101_PER_CLASS}`);
+      if (taken < FOOD101_PER_CLASS) { console.warn(`[hf] food101 SHORTFALL ${cls}: ${taken}/${FOOD101_PER_CLASS}`); missing.push(`food101-${cls} (${taken}/${FOOD101_PER_CLASS})`); }
+    }
+
+    // -- Tiny-ImageNet non-food photos (bucket `non-food-bulk`) --
+    console.log(`[hf] --scale=${scale}: scanning zh-plus/tiny-imagenet valid for ${NONFOOD_BULK_CLASSES.length} allowlisted non-food classes (quota ${NONFOOD_BULK_PER_CLASS}/class + ${NONFOOD_BULK_SPARE} spare)`);
+    const nfQuota = new Map(NONFOOD_BULK_CLASSES.map((c) => [c.wnid, NONFOOD_BULK_PER_CLASS + NONFOOD_BULK_SPARE]));
+    const nfByClass = await scanHfClasses({ dataset: 'zh-plus/tiny-imagenet', config: 'default', split: 'valid', quotaByClass: nfQuota });
+    const nfCandidates = [];
+    for (const def of NONFOOD_BULK_CLASSES) {
+      nfByClass.get(def.wnid).forEach((cand, idx) => {
+        nfCandidates.push({ ...cand, def, id: `nonfood-bulk-${def.slug}-${String(idx + 1).padStart(2, '0')}` });
+      });
+    }
+    const nfResults = await pool(nfCandidates, 6, async (cand) => {
+      try {
+        const got = await downloadImage(cand.src, cand.id, TINY_MIN_BYTES);
+        return got ? { cand, file: got.file } : { cand, file: null };
+      } catch (err) {
+        console.warn(`[hf] ${cand.id} download failed (row ${cand.rowIdx}): ${err.message}`);
+        return { cand, file: null };
+      }
+    });
+    const nfTaken = new Map();
+    for (const r of nfResults) {
+      if (!r.file) continue;
+      const taken = nfTaken.get(r.cand.def.wnid) ?? 0;
+      if (taken >= NONFOOD_BULK_PER_CLASS) continue;
+      nfTaken.set(r.cand.def.wnid, taken + 1);
+      items.push({
+        id: r.cand.id, label: r.cand.def.name, expectedIds: [], bucket: 'non-food-bulk',
+        localPath: relPath(r.file),
+        sourceUrl: `https://huggingface.co/datasets/zh-plus/tiny-imagenet (split=valid row_idx=${r.cand.rowIdx} label=${r.cand.def.wnid} ${r.cand.def.name})`,
+      });
+    }
+    for (const def of NONFOOD_BULK_CLASSES) {
+      const taken = nfTaken.get(def.wnid) ?? 0;
+      console.log(`[hf] nonfood-bulk ${def.name} (${def.wnid}): ${taken}/${NONFOOD_BULK_PER_CLASS}`);
+      if (taken < NONFOOD_BULK_PER_CLASS) { console.warn(`[hf] nonfood-bulk SHORTFALL ${def.name}: ${taken}/${NONFOOD_BULK_PER_CLASS}`); missing.push(`nonfood-bulk-${def.slug} (${taken}/${NONFOOD_BULK_PER_CLASS})`); }
+    }
+  }
+
   fs.writeFileSync(MANIFEST_PATH, JSON.stringify(items, null, 2) + '\n');
   const counts = {};
   for (const i of items) counts[i.bucket] = (counts[i.bucket] ?? 0) + 1;
-  console.log(`\n[vision-bench:fetch] wrote ${items.length} items (${foodCount} foods in embeddings) -> ${path.relative(rootDir, MANIFEST_PATH)}`);
+  console.log(`\n[vision-bench:fetch] wrote ${items.length} items (scale=${scale}${BULK ? ', bulk on' : ''}; ${foodCount} foods in embeddings) -> ${path.relative(rootDir, MANIFEST_PATH)}`);
   console.log(`[vision-bench:fetch] buckets: ${JSON.stringify(counts)}`);
   if (missing.length) { console.error(`[vision-bench:fetch] MISSING: ${missing.join(', ')}`); process.exitCode = 1; }
 }

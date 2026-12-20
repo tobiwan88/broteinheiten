@@ -1,35 +1,59 @@
 // Fetch German packaging photos + ground truth from Open Food Facts (API v2) into
-// .cache/off-bench/ for the OCR benchmark. Usage: node scripts/bench/fetch-off-labels.mjs
-// [--limit=N per bucket] [--force]. Note: /api/v2/search drops image_*_url fields,
-// so search candidates are enriched via /api/v2/product/<code>.json before download.
+// .cache/off-bench/ for the OCR benchmark. Image URLs are built directly from
+// p.images.{nutrition,ingredients}_de.rev in /api/v2/search (one batch request per
+// 100 products — no per-product /api/v2/product/ calls, so no 429 rate limits).
+// Usage: node scripts/bench/fetch-off-labels.mjs [--scale=10] [--solid=N --drink=N --ingredients=N]
+//        [--limit=N] [--force]   (defaults: 14 solid / 5 drink / 5 ingredients = 24;
+//        --scale=10 => 140 / 40 / 20 = 200)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const UA = 'Broteinheiten-OCR-Benchmark/0.2 (+https://github.com/tobiwan88/broteinheiten)';
 const SEARCH_URL = 'https://de.openfoodfacts.org/api/v2/search';
-const PRODUCT_URL = (code) => `https://de.openfoodfacts.org/api/v2/product/${code}.json`;
 const TIMEOUT_MS = 15_000;
 const MIN_BYTES = 15 * 1024;
-const PAGE_SIZE = 100, MAX_PAGES = 20;
-const FIELDS = 'code,product_name,product_name_de,brands,nutriments,nutrition_data_per,image_nutrition_url,image_ingredients_url,selected_images,countries_tags,categories_tags';
+const PAGE_SIZE = 100, MAX_PAGES = 30;
+const DOWNLOAD_CONCURRENCY = 6;
+const FIELDS = 'code,product_name,product_name_de,brands,nutriments,nutrition_data_per,images,categories_tags,countries_tags';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const IMG_DIR = path.join(rootDir, '.cache/off-bench/images');
 const MANIFEST_PATH = path.join(rootDir, '.cache/off-bench/manifest.json');
 
 const opts = (() => {
-  const o = { limit: null, force: false };
+  const o = { force: false, scale: null, limit: null, solid: null, drink: null, ingredients: null };
+  const positive = (arg, name) => {
+    const raw = arg.slice(arg.indexOf('=') + 1);
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n <= 0) {
+      console.error(`Invalid ${name} value: ${raw} (expected a positive integer, e.g. ${name}=10)`);
+      process.exit(1);
+    }
+    return n;
+  };
   for (const arg of process.argv.slice(2)) {
     if (arg === '--force') o.force = true;
-    else if (arg.startsWith('--limit=')) {
-      const n = Number(arg.slice(8));
-      if (Number.isInteger(n) && n > 0) o.limit = n;
-    } else if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node scripts/bench/fetch-off-labels.mjs [--limit=N] [--force]');
+    else if (arg.startsWith('--scale=')) o.scale = positive(arg, '--scale');
+    else if (arg.startsWith('--solid=')) o.solid = positive(arg, '--solid');
+    else if (arg.startsWith('--drink=')) o.drink = positive(arg, '--drink');
+    else if (arg.startsWith('--ingredients=')) o.ingredients = positive(arg, '--ingredients');
+    else if (arg.startsWith('--limit=')) o.limit = positive(arg, '--limit');
+    else if (arg === '-h' || arg === '--help') {
+      console.log('Usage: node scripts/bench/fetch-off-labels.mjs [--scale=10] [--solid=N --drink=N --ingredients=N] [--limit=N] [--force]');
+      console.log('Defaults: solid=14 drink=5 ingredients=5 (24). --scale=N multiplies the defaults (10 => 140/40/20 = 200).');
       process.exit(0);
     }
   }
   return o;
 })();
+// Targets: defaults 14/5/5; --scale=N => 14N solid / 4N drink / 2N ingredients (10 => 140/40/20 = 200).
+// --solid/--drink/--ingredients override per bucket (--limit sets all three).
+const targets = { solid: 14, drink: 5, ingredients: 5 };
+if (opts.scale) { targets.solid = 14 * opts.scale; targets.drink = 4 * opts.scale; targets.ingredients = 2 * opts.scale; }
+if (opts.limit) for (const k of Object.keys(targets)) targets[k] = opts.limit;
+if (opts.solid) targets.solid = opts.solid;
+if (opts.drink) targets.drink = opts.drink;
+if (opts.ingredients) targets.ingredients = opts.ingredients;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 const tags = (p, k) => (Array.isArray(p[k]) ? p[k] : []);
@@ -37,9 +61,10 @@ const isDe = (p) => tags(p, 'countries_tags').includes('en:germany');
 const isBeverage = (p) => tags(p, 'categories_tags').includes('en:beverages');
 const carbs = (p) => num(p.nutriments?.carbohydrates_100g);
 const inRange = (v, lo, hi) => v !== null && v >= lo && v <= hi;
-async function fetchOk(url, accept) {
+
+async function fetchOk(url, accept, attempts = 3) {
   let lastErr;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: accept }, signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
@@ -52,12 +77,22 @@ async function fetchOk(url, accept) {
   throw lastErr;
 }
 
-// /api/v2/search intermittently returns an HTML bot-wall instead of JSON.
+// /api/v2/search intermittently returns an HTML bot-wall (HTTP 503 / non-JSON) — retry with backoff.
 async function fetchJson(url) {
-  const text = await (await fetchOk(url, 'application/json')).text();
-  if (!text.trimStart().startsWith('{')) throw new Error(`Non-JSON response for ${url}`);
-  return JSON.parse(text);
+  let lastErr;
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    try {
+      const text = await (await fetchOk(url, 'application/json', 1)).text();
+      if (!text.trimStart().startsWith('{')) throw new Error(`Non-JSON response for ${url}`);
+      return JSON.parse(text);
+    } catch (err) {
+      lastErr = err;
+      await sleep(1000 * attempt);
+    }
+  }
+  throw lastErr;
 }
+
 function imageExt(buf) {
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return '.jpg';
   if ([137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => buf[i] === b)) return '.png';
@@ -83,24 +118,36 @@ async function downloadImage(url, id) {
   fs.writeFileSync(file, buf);
   return { file, ext };
 }
+
+// OFF image CDN path: 13-digit codes split as 3/3/3/rest; shorter codes (<=8 digits) used as-is.
+const formatOffCodePath = (code) => String(code).replace(/^(\d{3})(\d{3})(\d{3})(\d+)$/, '$1/$2/$3/$4');
+const offImageUrl = (code, kind, rev) => `https://images.openfoodfacts.org/images/products/${formatOffCodePath(code)}/${kind}.${rev}.full.jpg`;
 const deImageUrl = (p, kind) => {
-  const url = p.selected_images?.[kind]?.display?.de;
-  if (typeof url !== 'string' || !url) return null;
-  return url.replace(/\.400\.jpg$/, '.full.jpg');
+  const rev = p.images?.[`${kind}_de`]?.rev;
+  if (rev == null || rev === '') return null;
+  return offImageUrl(String(p.code), `${kind}_de`, rev);
 };
+
 const solidPre = (p) => isDe(p) && p.nutrition_data_per !== '100ml' && !isBeverage(p) && inRange(carbs(p), 1, 95);
 const drinkPre = (p) => isDe(p) && isBeverage(p) && inRange(carbs(p), 0, 25);
 const BUCKETS = [
-  { bucket: 'de-solid', target: 14, type: 'nutrition', isLiquid: false, params: {}, pre: solidPre,
+  { bucket: 'de-solid', target: targets.solid, type: 'nutrition', isLiquid: false, params: {}, pre: solidPre,
     ok: (p) => solidPre(p) && Boolean(deImageUrl(p, 'nutrition')), imageUrl: (p) => deImageUrl(p, 'nutrition') },
-  { bucket: 'de-drink', target: 5, type: 'nutrition', isLiquid: true, params: { categories_tags_en: 'beverages' },
+  { bucket: 'de-drink', target: targets.drink, type: 'nutrition', isLiquid: true, params: { categories_tags_en: 'beverages' },
     pre: drinkPre, ok: (p) => drinkPre(p) && Boolean(deImageUrl(p, 'nutrition')), imageUrl: (p) => deImageUrl(p, 'nutrition') },
-  { bucket: 'de-ingredients-only', target: 5, type: 'ingredients', params: {}, pre: isDe,
+  { bucket: 'de-ingredients-only', target: targets.ingredients, type: 'ingredients', params: {}, pre: isDe,
     isLiquid: (p) => p.nutrition_data_per === '100ml' || isBeverage(p),
-    ok: (p) => isDe(p) && Boolean(deImageUrl(p, 'ingredients')) && deImageUrl(p, 'ingredients') !== deImageUrl(p, 'nutrition'),
+    ok: (p) => {
+      if (!isDe(p)) return false;
+      const ing = p.images?.ingredients_de;
+      const nut = p.images?.nutrition_de;
+      if (ing?.rev == null || ing?.rev === '') return false;
+      // Never grab a combined nutrition+ingredients photo: distinct uploads only (when both imgids exist).
+      if (nut?.rev != null && ing.imgid != null && nut.imgid != null && String(ing.imgid) === String(nut.imgid)) return false;
+      return true;
+    },
     imageUrl: (p) => deImageUrl(p, 'ingredients') },
 ];
-for (const def of BUCKETS) if (opts.limit) def.target = opts.limit;
 
 function searchUrl(def, page) {
   const url = new URL(SEARCH_URL);
@@ -111,6 +158,41 @@ function searchUrl(def, page) {
   url.searchParams.set('fields', FIELDS);
   return url.toString();
 }
+
+// Download a batch of candidate jobs with DOWNLOAD_CONCURRENCY parallel downloads.
+async function downloadBatch(def, jobs, items, seenCodes) {
+  const count = () => items.filter((i) => i.bucket === def.bucket).length;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor++];
+      if (count() >= def.target) return;
+      let saved;
+      try {
+        saved = await downloadImage(job.imageUrl, job.id);
+      } catch (err) {
+        console.warn(`  skip ${job.code}: image download failed (${err.message})`);
+        continue;
+      }
+      if (!saved) {
+        console.warn(`  skip ${job.code}: image too small or not JPEG/PNG/WebP (${job.imageUrl})`);
+        continue;
+      }
+      if (count() >= def.target || seenCodes.has(job.code)) continue;
+      seenCodes.add(job.code);
+      const name = (job.product.product_name_de || job.product.product_name || job.product.brands || job.code).trim();
+      items.push({
+        id: job.id, code: job.code, productName: name, bucket: def.bucket, type: def.type,
+        isLiquid: typeof def.isLiquid === 'function' ? def.isLiquid(job.product) : def.isLiquid,
+        groundTruth: { carbohydrates100g: carbs(job.product), sugars100g: num(job.product.nutriments?.sugars_100g) },
+        imageUrl: job.imageUrl, localPath: `.cache/off-bench/images/${job.id}${saved.ext}`,
+      });
+      console.log(`  + ${job.id} (${fs.statSync(saved.file).size} B) ${name}`);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, jobs.length) }, worker));
+}
+
 async function collectBucket(def, items, seenCodes) {
   const count = () => items.filter((i) => i.bucket === def.bucket).length;
   const attempted = new Set();
@@ -118,45 +200,20 @@ async function collectBucket(def, items, seenCodes) {
   for (let page = 1; page <= MAX_PAGES && count() < def.target; page++) {
     const products = (await fetchJson(searchUrl(def, page))).products ?? [];
     if (!products.length) break;
+    const jobs = [];
     for (const cand of products) {
-      if (count() >= def.target) break;
       const code = String(cand.code ?? '').trim();
-      if (!code || seenCodes.has(code) || attempted.has(code) || !def.pre(cand)) continue;
+      if (!code || seenCodes.has(code) || attempted.has(code) || !def.pre(cand) || !def.ok(cand)) continue;
       attempted.add(code);
-      const id = `${code}-${def.type}`;
-      await sleep(200);
-      let product;
-      try {
-        product = (await fetchJson(`${PRODUCT_URL(code)}?fields=${encodeURIComponent(FIELDS)}`)).product;
-      } catch (err) {
-        console.warn(`  skip ${code}: product fetch failed (${err.message})`);
-        continue;
-      }
-      if (!product || !def.ok(product)) continue;
-      const imageUrl = def.imageUrl(product);
-      let saved;
-      try {
-        saved = await downloadImage(imageUrl, id);
-      } catch (err) {
-        console.warn(`  skip ${code}: image download failed (${err.message})`);
-        continue;
-      }
-      if (!saved) {
-        console.warn(`  skip ${code}: image too small or not JPEG/PNG/WebP (${imageUrl})`);
-        continue;
-      }
-      const name = (product.product_name_de || product.product_name || product.brands || code).trim();
-      items.push({
-        id, code, productName: name, bucket: def.bucket, type: def.type,
-        isLiquid: typeof def.isLiquid === 'function' ? def.isLiquid(product) : def.isLiquid,
-        groundTruth: { carbohydrates100g: carbs(product), sugars100g: num(product.nutriments?.sugars_100g) },
-        imageUrl, localPath: `.cache/off-bench/images/${id}${saved.ext}`,
-      });
-      seenCodes.add(code);
-      console.log(`  + ${id} (${fs.statSync(saved.file).size} B) ${name}`);
-      await sleep(150);
+      jobs.push({ product: cand, code, id: `${code}-${def.type}`, imageUrl: def.imageUrl(cand) });
     }
-    await sleep(300);
+    if (!jobs.length) { await sleep(500); continue; }
+    // Bound this page's downloads to what is still needed (+ slack for too-small/failed images);
+    // remaining candidates are compensated from later pages.
+    const remaining = def.target - count();
+    const batch = jobs.slice(0, remaining + Math.ceil(remaining * 0.35) + 4);
+    await downloadBatch(def, batch, items, seenCodes);
+    await sleep(500);
   }
   console.log(`[${def.bucket}] done: ${count()}/${def.target}`);
 }
@@ -169,6 +226,17 @@ if (!opts.force && fs.existsSync(MANIFEST_PATH)) {
     fetchedAt = prev.fetchedAt ?? fetchedAt;
     items = (prev.items ?? []).filter((i) => i.localPath && fs.existsSync(path.join(rootDir, i.localPath)));
   } catch { items = []; }
+}
+// Prune cached items beyond current targets (e.g. re-running with a smaller scale after a larger fetch).
+{
+  const kept = [];
+  const counts = {};
+  for (const i of items) {
+    const target = BUCKETS.find((b) => b.bucket === i.bucket)?.target ?? Infinity;
+    counts[i.bucket] = (counts[i.bucket] ?? 0) + 1;
+    if (counts[i.bucket] <= target) kept.push(i);
+  }
+  items = kept;
 }
 const seenCodes = new Set(items.map((i) => String(i.code)));
 for (const def of BUCKETS) await collectBucket(def, items, seenCodes);

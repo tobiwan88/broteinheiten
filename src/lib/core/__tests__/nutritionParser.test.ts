@@ -285,4 +285,106 @@ describe('parseNutritionText', () => {
       expect(result.khPer100g).toBe(8.5);
     }
   });
+
+  it('rejects physically impossible carbs vs kcal and implausible high-carb drinks', () => {
+    const lostDecimalDrink = parseNutritionText(`
+      Nährwerte pro 100 ml
+      Energie 168 kJ / 40 kcal
+      Kohlenhydrate 31g 6,29 2%
+    `);
+    expect(lostDecimalDrink.khPer100g).toBeUndefined();
+    expect(lostDecimalDrink.khPerServing).toBeUndefined();
+    expect(lostDecimalDrink.warnings.some((w) => w.includes('Kalorienangabe'))).toBe(true);
+
+    const lostDecimalSolid = parseNutritionText(`
+      Energie 974 kJ / 229 kcal
+      Kohlenhydrate 95,08
+    `);
+    expect(lostDecimalSolid.khPer100g).toBeUndefined();
+    expect(lostDecimalSolid.warnings.some((w) => w.includes('Kalorienangabe'))).toBe(true);
+
+    const highCarbDrinkNoKcal = parseNutritionText(`
+      Nährwerte pro 100 ml
+      Kohlenhydrate 32,0 g
+    `);
+    expect(highCarbDrinkNoKcal.isLiquid).toBe(true);
+    expect(highCarbDrinkNoKcal.khPer100g).toBeUndefined();
+    expect(highCarbDrinkNoKcal.warnings.some((w) => w.includes('Kalorienangabe'))).toBe(true);
+
+    // Valid high-carb liquid syrup with matching kcal passes cross-check
+    const syrup = parseNutritionText(`
+      Nährwerte pro 100 ml
+      Energie 1486 kJ / 355 kcal
+      Kohlenhydrate 87,0 g
+    `);
+    expect(syrup.khPer100g).toBe(87);
+    expect(syrup.kcalPer100g).toBe(355);
+  });
+
+  it('ignores RI footnote kcal and malformed lowercase i in kcal tokens', () => {
+    const ferreroLike = parseNutritionText(`
+      Nährwerte pro 100g je Stück
+      Kohlenhydrate (g) 60,7 13,4 5
+      *Referenzmenge für einen durchschnittlichen Erwachsenen (8 400 kJ/2 000 kcal)
+    `);
+    expect(ferreroLike.khPer100g).toBe(60.7);
+    expect(ferreroLike.kcalPer100g).toBeUndefined();
+
+    const truncatedKcal = parseNutritionText(`
+      Energie 1260 k3/30ikcal
+      Kohlenhydrate 48,0g
+    `);
+    expect(truncatedKcal.khPer100g).toBe(48);
+    expect(truncatedKcal.kcalPer100g).toBeUndefined();
+  });
+
+  it('parses columns strictly left-to-right without skipping mangled column-1 tokens', () => {
+    // Keeps column 1 ("60 9" / "10,69]") instead of jumping to column 2 ("30 g" / "27g")
+    const spaceNine = parseNutritionText(`
+      Nährwertinformation /100g /50g
+      Energie 489 kcal
+      Kohlenhydrate 60 9 30 g (12%)
+    `);
+    expect(spaceNine.khPer100g).toBe(60);
+    expect(spaceNine.khPerServing).toBe(30);
+
+    const bracketDecimal = parseNutritionText(`
+      Nährwertangaben je: 100ml | 250ml
+      Brennwert 42 kcal
+      Kohlenhydrate: 10,69] 27g (10%)
+      davon Zucker: 10,69. 279 (29%)
+    `);
+    expect(bracketDecimal.khPer100g).toBe(10.7);
+    expect(bracketDecimal.khPerServing).toBe(27);
+
+    // Aborts on >100, leading-letter-glued, or leading-zero multi-digit integer tokens
+    const mangledCases = [
+      'Kohlenhydrate 7209 76a 8%',
+      'Kohlenhydrate | 949 | 039 | 03%',
+      'Kohlenhydrate | W575 | 86 1-',
+      'KOHLENHYDRATE 099) 449 I | N',
+    ];
+    for (const line of mangledCases) {
+      const res = parseNutritionText(`Nährwerte pro 100g\n${line}`);
+      expect(res.khPer100g).toBeUndefined();
+    }
+  });
+
+  it('does not trigger on bare KH inside garbage text, and rejects bare single-digit integers', () => {
+    const bareKhNoise = parseNutritionText('| Whssiote/ Fives alimentaires? | 9 KH EP"');
+    expect(bareKhNoise.khPer100g).toBeUndefined();
+
+    const khWithColon = parseNutritionText('KH: 42,5 g');
+    expect(khWithColon.khPer100g).toBe(42.5);
+
+    const truncated1 = parseNutritionText(`
+      Energie 9
+      Kohlenhydrate 3
+      davon Zucker 1
+    `);
+    expect(truncated1.khPer100g).toBeUndefined();
+
+    const truncated2 = parseNutritionText('Weglowodany/Ugljeni hidrati 4');
+    expect(truncated2.khPer100g).toBeUndefined();
+  });
 });

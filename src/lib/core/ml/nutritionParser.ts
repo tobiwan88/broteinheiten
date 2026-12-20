@@ -31,46 +31,95 @@ function normalizeNumericToken(raw: string): string {
 }
 
 /**
- * Extrahiert alle Gramm-Angaben (inkl. OCR-Fehler 'q' statt 'g') aus einem Textabschnitt.
- * Ein Token muss vor der OCR-Normalisierung mindestens eine echte Ziffer [0-9] enthalten,
- * damit reine Buchstaben (O, l, I, |) nie als 0 oder 1 fehlinterpretiert werden.
+ * Extrahiert Gramm-Angaben (inkl. OCR-Fehler 'q'/'9' statt 'g') strikt von links nach rechts.
+ * Springt niemals über einen beschädigten oder unplausiblen Spalte-1-Wert (100 g) hinweg
+ * in Spalte 2 (Portion). Ein Token muss vor der OCR-Normalisierung mindestens eine echte
+ * Ziffer [0-9] enthalten, damit reine Buchstaben (O, l, I, |) nie als 0 oder 1 gelten.
  */
 function extractGramValues(text: string): number[] {
   const results: number[] = [];
-  // Matches e.g. "52,4 g", "1O.5q", "<0,5 g", "79 г", "28 гр."
-  const regex =
-    /(?:<\s*)?([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gq9г](?![a-zA-Zа-яА-ЯёЁ])|gr\.?(?![a-zA-Zа-яА-ЯёЁ])|гр\.?(?![a-zA-Zа-яА-ЯёЁ]))?/gi;
-  // Require explicit unit g/q/г/гр OR standalone decimal/integer inside a nutrition line
-  const explicitRegex =
-    /(?:<\s*)?([0-9OoIl|]{1,3}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:[gqг]|гр\.?)(?![a-zA-Zа-яА-ЯёЁ])/gi;
+  // Strictly left-to-right token scan: capture optional '<', numeric token, and optional unit
+  const tokenRegex =
+    /(?:<\s*)?([0-9OoIl|]+(?:[.,][0-9OoIl|]+)?)(?:\s*([gq9г](?![a-zA-Zа-яА-ЯёЁ])|gr\.?(?![a-zA-Zа-яА-ЯёЁ])|гр\.?(?![a-zA-Zа-яА-ЯёЁ])))?/gi;
 
   let match: RegExpExecArray | null;
-  while ((match = explicitRegex.exec(text)) !== null) {
+  while ((match = tokenRegex.exec(text)) !== null) {
+    const rawMatch = match[0];
     const token = match[1];
-    if (!token || !hasRealDigit(token)) continue;
-    const normalized = normalizeNumericToken(token);
-    const num = Number.parseFloat(normalized);
-    if (Number.isFinite(num) && num >= 0) {
-      results.push(round1(num));
-    }
-  }
+    const unit = match[2];
+    if (!token) continue;
 
-  if (results.length > 0) return results;
-
-  // Fallback: allow unitless numbers (e.g. "Kohlenhydrate 52,4" when OCR dropped 'g')
-  while ((match = regex.exec(text)) !== null) {
-    const token = match[1];
-    if (!token || !hasRealDigit(token)) continue;
-    // Skip obvious percentages like "15%"
-    const afterIdx = match.index + match[0].length;
-    const afterChar = text.slice(afterIdx, afterIdx + 2).trim();
-    if (afterChar.startsWith('%')) continue;
-    // Avoid grabbing "100" from "100 g" labels if already stripped
-    const normalized = normalizeNumericToken(token);
-    const num = Number.parseFloat(normalized);
-    if (Number.isFinite(num) && num >= 0 && num <= 100) {
-      results.push(round1(num));
+    if (!hasRealDigit(token)) {
+      // A pure pipe '|' table border (e.g. "Kohlenhydrate | 949") must not eat
+      // the following digit as a phantom unit '9'.
+      if (/^[|]+$/.test(token) && unit === '9') {
+        tokenRegex.lastIndex = match.index + token.length;
+        continue;
+      }
+      // If a misread OCR token with a unit (e.g. "Og", "l g") occupies column 1, stop.
+      if (results.length === 0 && unit !== undefined) {
+        return [];
+      }
+      continue;
     }
+
+    const matchStart = match.index;
+    const charBefore = matchStart > 0 ? (text[matchStart - 1] ?? '') : '';
+    const afterIdx = match.index + rawMatch.length;
+    const afterTrimmed = text.slice(afterIdx, afterIdx + 2).trim();
+
+    // Skip percentages like "15%"
+    if (afterTrimmed.startsWith('%')) {
+      if (results.length === 0) return [];
+      continue;
+    }
+
+    // First token glued to a leading letter (e.g. "W575") is corrupted OCR — never skip to column 2
+    if (results.length === 0 && /[a-zA-Zа-яА-ЯёЁ]/.test(charBefore)) {
+      return [];
+    }
+
+    const normalized = normalizeNumericToken(token);
+    if (!/^\d+(?:\.\d+)?$/.test(normalized)) {
+      if (results.length === 0) return [];
+      break;
+    }
+
+    // Leading-zero multi-digit integer (e.g. "099" for 0,9 g, "039" for 0,3 g)
+    // is a lost decimal — never interpret as 99 g / 39 g or skip to column 2.
+    if (/^0[0-9]+$/.test(normalized)) {
+      if (results.length === 0) return [];
+      break;
+    }
+
+    // Reject truncated bare single-digit unitless integers in column 1 (e.g. "Kohlenhydrate 3")
+    if (
+      results.length === 0 &&
+      unit === undefined &&
+      !/[.,]/.test(normalized) &&
+      normalized.length === 1 &&
+      !/^[a-zA-Zа-яА-ЯёЁ]/.test(afterTrimmed)
+    ) {
+      return [];
+    }
+
+    const num = Number.parseFloat(normalized);
+    if (!Number.isFinite(num) || num < 0) {
+      if (results.length === 0) return [];
+      break;
+    }
+
+    // First token > 100 (e.g. "7209", "949", "575") means column 1 is mangled — abort
+    if (results.length === 0 && num > 100) {
+      return [];
+    }
+
+    // For a subsequent (portion) token, stop at implausible values
+    if (results.length > 0 && num > 200) {
+      break;
+    }
+
+    results.push(round1(num));
   }
 
   return results;
@@ -97,9 +146,12 @@ function extractKcalFromLine(line: string): number | undefined {
     /([0-9OoIl|]{1,4}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:kcal|ккал)(?![a-zA-Zа-яА-ЯёЁ])/i
   );
   if (kcalMatch?.[1] && hasRealDigit(kcalMatch[1])) {
-    const val = Number.parseFloat(normalizeNumericToken(kcalMatch[1]));
-    if (Number.isFinite(val) && val >= 0 && val <= 950) {
-      return Math.round(val);
+    const normalized = normalizeNumericToken(kcalMatch[1]);
+    if (/^\d+(?:\.\d+)?$/.test(normalized)) {
+      const val = Number.parseFloat(normalized);
+      if (Number.isFinite(val) && val >= 0 && val <= 950) {
+        return Math.round(val);
+      }
     }
   }
 
@@ -108,9 +160,12 @@ function extractKcalFromLine(line: string): number | undefined {
     /([0-9OoIl|]{2,4}(?:[.,][0-9OoIl|]{1,2})?)\s*(?:k[Jj]|кДж)(?![a-zA-Zа-яА-ЯёЁ])/
   );
   if (kjMatch?.[1] && hasRealDigit(kjMatch[1])) {
-    const kj = Number.parseFloat(normalizeNumericToken(kjMatch[1]));
-    if (Number.isFinite(kj) && kj > 0 && kj <= 4000) {
-      return Math.round(kj / 4.184);
+    const normalized = normalizeNumericToken(kjMatch[1]);
+    if (/^\d+(?:\.\d+)?$/.test(normalized)) {
+      const kj = Number.parseFloat(normalized);
+      if (Number.isFinite(kj) && kj > 0 && kj <= 4000) {
+        return Math.round(kj / 4.184);
+      }
     }
   }
 
@@ -153,21 +208,28 @@ const CARB_LABEL_SYNONYMS = [
   'total\\s+carb(?:s|ohydrates?)?',
   'glucides?',
   'k[o0][o0]lhydraten',
+  'kulhydrat(?:er)?',
+  'karbohydrat(?:er)?',
+  'kolhydrat(?:er)?',
   'hidratos\\s+de\\s+carbono',
   'carb[o0]idrati',
   'ogljikovi\\s+hidrati',
   'w[eę]glowodany',
   'углев[оo0]д(?:ы|[оo0]в|а)?',
-  '\\bkh\\b',
 ];
 
-const CARB_LABEL_REGEX = new RegExp(`(?:${CARB_LABEL_SYNONYMS.join('|')})`, 'i');
+const CARB_LABEL_REGEX = new RegExp(
+  `(?:${CARB_LABEL_SYNONYMS.join('|')}|^\\s*kh(?:\\s*[:/]|\\s*$))`,
+  'i'
+);
 const CARB_SYNONYM_CHAIN_REGEX = new RegExp(
   `^(?:[\\s/,;:\\-–•·|]+(?:${CARB_LABEL_SYNONYMS.join('|')}))+`,
   'i'
 );
 const MULTI_COLUMN_TABLE_REGEX =
   /(?:porti[o0]n|serving|%\s*(?:ri|ar|nrv|vnr)|\b(?:ri|ar|nrv|vnr)\b|(?:je|pro|per)\s*st[üu]ck)/i;
+const REFERENCE_INTAKE_LINE_REGEX =
+  /(?:referenzmenge|reference\s*intake|referentie-?inname|ingest[ao]\s+de\s+refer|apport\s+de\s+r[ée]f[ée]rence|durchschnittlichen?\s+erwachsenen|8[\s.,]?400\s*k[Jj3]|2[\s.,]?000\s*kcal)/i;
 const SUGAR_LABEL_REGEX =
   /(?:dav[o0]n\s*zucker|of\s*which\s*sugars?|в\s*т(?:[оo0]м)?\.?\s*ч(?:исле)?\.?\s*сахар(?:а|[оo0]в)?|\bzucker\b|\bsugars?\b|сахар(?:а|[оo0]в)?)/i;
 const FIBER_LABEL_REGEX =
@@ -315,11 +377,16 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
       }
     }
 
-    // 4. Energy (kcal)
-    if (kcalPer100g === undefined && (ENERGY_LABEL_REGEX.test(line) || /\bkcal\b|ккал/i.test(line))) {
+    // 4. Energy (kcal) — ignore EU reference-intake footnotes like "(8400 kJ / 2000 kcal)"
+    if (
+      kcalPer100g === undefined &&
+      !REFERENCE_INTAKE_LINE_REGEX.test(line) &&
+      (ENERGY_LABEL_REGEX.test(line) || /\bkcal\b|ккал/i.test(line))
+    ) {
       let kcal = extractKcalFromLine(line);
-      if (kcal === undefined && lines[i + 1]) {
-        kcal = extractKcalFromLine(lines[i + 1] ?? '');
+      const nextLine = lines[i + 1];
+      if (kcal === undefined && nextLine && !REFERENCE_INTAKE_LINE_REGEX.test(nextLine)) {
+        kcal = extractKcalFromLine(nextLine);
       }
       if (kcal !== undefined) {
         kcalPer100g = kcal;
@@ -339,6 +406,28 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
         sugarPer100g = round1(val);
       }
     }
+  }
+
+  // Physics-backed energy & liquid plausibility check (1 g carb ≈ 4 kcal; proportional margin 10–25 kcal)
+  const maxKcalExcess =
+    kcalPer100g !== undefined ? Math.min(25, Math.max(10, Math.round(kcalPer100g * 0.15))) : 25;
+  if (
+    khPer100g !== undefined &&
+    kcalPer100g !== undefined &&
+    khPer100g * 4 > kcalPer100g + maxKcalExcess
+  ) {
+    khPer100g = undefined;
+    khPerServing = undefined;
+    warnings.push('Erkannter Kohlenhydratwert passt nicht zur Kalorienangabe – bitte kurz prüfen.');
+  } else if (
+    isLiquid &&
+    khPer100g !== undefined &&
+    khPer100g > 25 &&
+    (kcalPer100g === undefined || khPer100g * 4 > kcalPer100g + 25)
+  ) {
+    khPer100g = undefined;
+    khPerServing = undefined;
+    warnings.push('Erkannter Kohlenhydratwert passt nicht zur Kalorienangabe – bitte kurz prüfen.');
   }
 
   if (khPer100g !== undefined && khPerServing === undefined && servingGrams !== undefined) {

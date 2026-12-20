@@ -41,6 +41,10 @@ const pct = (hit, n) => (n ? Math.round((hit / n) * 1000) / 10 : null);
 // on the original 24-item set 0.175 separates Top-1 perfectly but sits well
 // above the food foodSimilarity min (~0.13), so the two disagree by design.
 const BENCH_THRESHOLD = 0.175;
+// Sweep reported alongside the fixed gate so a better operating point is visible
+// at a glance once the set grows to ~400 photos (production gate = Top-1 cosine,
+// see MIN_FOOD_COSINE_SCORE in vision.ts; foodSimilarity is reported secondarily).
+const THRESHOLD_SWEEP = [0.16, 0.175, 0.19, 0.20];
 
 // --- model download (once, cached next to the other bench artifacts) ---
 async function ensureModel() {
@@ -215,7 +219,7 @@ async function main() {
   const items = [];
   for (const [idx, entry] of manifest.entries()) {
     const imagePath = path.isAbsolute(entry.localPath) ? entry.localPath : path.join(rootDir, entry.localPath);
-    const base = { id: entry.id, bucket: entry.bucket, expectedIds: entry.expectedIds ?? [], localPath: entry.localPath, sourceUrl: entry.sourceUrl ?? null };
+    const base = { id: entry.id, bucket: entry.bucket, label: entry.label ?? null, expectedIds: entry.expectedIds ?? [], localPath: entry.localPath, sourceUrl: entry.sourceUrl ?? null };
     try {
       const prepStart = performance.now();
       const chw = decode(imagePath);
@@ -253,15 +257,41 @@ async function main() {
   await session.release?.();
 
   const foodItems = items.filter((i) => i.expectedIds.length > 0 && !i.error);
-  const nonFoodItems = items.filter((i) => i.bucket === 'non-food' && !i.error);
+  // Non-food = no expected ids: the curated `non-food` bucket plus `non-food-bulk`.
+  const nonFoodItems = items.filter((i) => i.expectedIds.length === 0 && !i.error);
   const byBucket = (b) => accuracy(foodItems.filter((i) => i.bucket === b));
   const summary = {
     overall: accuracy(foodItems),
     'de-everyday': byBucket('de-everyday'),
     'ru-east-europe': byBucket('ru-east-europe'),
-    nonFood: { n: nonFoodItems.length },
+    curated: accuracy(foodItems.filter((i) => ['de-everyday', 'ru-east-europe'].includes(i.bucket))),
+    'food101-real': byBucket('food101-real'),
+    nonFood: {
+      n: nonFoodItems.length,
+      curated: nonFoodItems.filter((i) => i.bucket === 'non-food').length,
+      bulk: nonFoodItems.filter((i) => i.bucket === 'non-food-bulk').length,
+    },
     errors: items.filter((i) => i.error).map((i) => i.id),
   };
+  // Per-class accuracy: bulk items carry a manifest `label` (the Food-101 class,
+  // so classes sharing expectedIds — e.g. the three `nudeln` pastas — stay separate);
+  // curated items have no label and form singleton classes by id.
+  const classOf = (i) => i.label ?? i.id;
+  // Namespaced key: a curated item id can collide with a bulk label (curated id
+  // `pizza` vs the food101 `pizza` class) and must not merge into that class.
+  const classKey = (i) => (i.label ? `label:${i.label}` : `id:${i.id}`);
+  const perClassMap = new Map();
+  for (const i of foodItems) {
+    const k = classKey(i);
+    if (!perClassMap.has(k)) perClassMap.set(k, []);
+    perClassMap.get(k).push(i);
+  }
+  const perClass = [...perClassMap.values()]
+    .map((arr) => ({ label: classOf(arr[0]), bucket: arr[0].bucket, ...accuracy(arr) }))
+    .sort((a, b) => (a.top3Pct ?? 100) - (b.top3Pct ?? 100) || a.label.localeCompare(b.label));
+  // Weak = a real class (n>=4, i.e. bulk classes; curated singletons are in `misses`)
+  // whose Top-3 accuracy falls below 70%.
+  const weakClasses = perClass.filter((c) => c.n >= 4 && c.top3Pct !== null && c.top3Pct < 70);
   const distributions = {
     food: {
       top1Similarity: distribution(foodItems.map((i) => i.top1.similarity)),
@@ -285,15 +315,15 @@ async function main() {
   // Fixed-threshold (0.175) food/non-food rejection, per score: a non-food item
   // scoring >= threshold is a false positive (accepted as food); a real-food item
   // scoring < threshold is a false negative (rejected as non-food).
-  const thresholdScore = (scoreOf) => {
-    const fp = nonFoodItems.filter((i) => scoreOf(i) >= BENCH_THRESHOLD)
-      .map((i) => ({ id: i.id, score: scoreOf(i), top1: i.top1?.foodId ?? null }));
-    const fn = foodItems.filter((i) => scoreOf(i) < BENCH_THRESHOLD)
+  const thresholdScore = (scoreOf, threshold = BENCH_THRESHOLD) => {
+    const fp = nonFoodItems.filter((i) => scoreOf(i) >= threshold)
+      .map((i) => ({ id: i.id, bucket: i.bucket, score: scoreOf(i), top1: i.top1?.foodId ?? null }));
+    const fn = foodItems.filter((i) => scoreOf(i) < threshold)
       .map((i) => ({ id: i.id, bucket: i.bucket, score: scoreOf(i), top1: i.top1?.foodId ?? null, expectedIds: i.expectedIds }));
     const nfCorrect = nonFoodItems.length - fp.length;
     const fCorrect = foodItems.length - fn.length;
     return {
-      threshold: BENCH_THRESHOLD,
+      threshold,
       nonFood: { n: nonFoodItems.length, rejected: nfCorrect, acceptedAsFood: fp.length,
         rejectionPct: pct(nfCorrect, nonFoodItems.length), falsePositivePct: pct(fp.length, nonFoodItems.length),
         falsePositives: fp },
@@ -302,9 +332,31 @@ async function main() {
         falseNegatives: fn },
     };
   };
+  const scoreFns = {
+    top1Cosine: (i) => i.top1?.similarity ?? -Infinity,
+    foodSimilarity: (i) => i.foodSimilarity ?? -Infinity,
+  };
   const thresholdReport = {
-    top1Cosine: thresholdScore((i) => i.top1?.similarity ?? -Infinity),
-    foodSimilarity: thresholdScore((i) => i.foodSimilarity ?? -Infinity),
+    top1Cosine: thresholdScore(scoreFns.top1Cosine),
+    foodSimilarity: thresholdScore(scoreFns.foodSimilarity),
+  };
+  const thresholdSweep = THRESHOLD_SWEEP.map((t) => ({
+    threshold: t,
+    top1Cosine: thresholdScore(scoreFns.top1Cosine, t),
+    foodSimilarity: thresholdScore(scoreFns.foodSimilarity, t),
+  }));
+  // Best sweep point per score by mean(non-food rejection %, food acceptance %).
+  const sweepBest = (pick) => THRESHOLD_SWEEP
+    .map((t) => {
+      const r = pick(t);
+      const balancePct = r.nonFood.rejectionPct !== null && r.food.acceptancePct !== null
+        ? Math.round(((r.nonFood.rejectionPct + r.food.acceptancePct) / 2) * 10) / 10 : null;
+      return { threshold: t, balancePct, nonFoodRejectionPct: r.nonFood.rejectionPct, foodAcceptancePct: r.food.acceptancePct };
+    })
+    .sort((a, b) => (b.balancePct ?? -1) - (a.balancePct ?? -1))[0] ?? null;
+  const thresholdSweepBest = {
+    top1Cosine: sweepBest((t) => thresholdSweep.find((s) => s.threshold === t).top1Cosine),
+    foodSimilarity: sweepBest((t) => thresholdSweep.find((s) => s.threshold === t).foodSimilarity),
   };
   const misses = foodItems.filter((i) => !i.top3Hit).map((i) => ({
     id: i.id, bucket: i.bucket, expectedIds: i.expectedIds, top1: i.top1, top3: i.top3,
@@ -315,7 +367,8 @@ async function main() {
     generatedAt: new Date().toISOString(), modelUrl: MODEL_URL, decoder,
     preprocess: 'center-crop min side -> 256x256 bilinear (PIL) / sips center-crop; raw RGB [0,1] NCHW, no ImageNet mean/std',
     counts: { total: items.length, food: foodItems.length, nonFood: nonFoodItems.length, errors: summary.errors.length },
-    summary, distributions, threshold, thresholdReport, misses, items,
+    summary, distributions, threshold, thresholdReport, thresholdSweep, thresholdSweepBest,
+    perClass, weakClasses, misses, items,
   };
   fs.writeFileSync(path.join(benchDir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
 
@@ -336,6 +389,10 @@ async function main() {
     `| overall (food) | ${fmtAcc(summary.overall)} | ${fmtAcc3(summary.overall)} |`,
     `| de-everyday | ${fmtAcc(summary['de-everyday'])} | ${fmtAcc3(summary['de-everyday'])} |`,
     `| ru-east-europe | ${fmtAcc(summary['ru-east-europe'])} | ${fmtAcc3(summary['ru-east-europe'])} |`,
+    `| curated de+ru combined | ${fmtAcc(summary.curated)} | ${fmtAcc3(summary.curated)} |`,
+    `| food101-real | ${fmtAcc(summary['food101-real'])} | ${fmtAcc3(summary['food101-real'])} |`,
+    '',
+    `Non-food images: ${summary.nonFood.n} (${summary.nonFood.curated} curated \`non-food\` + ${summary.nonFood.bulk} \`non-food-bulk\`).`,
     '',
     '## Score distributions (real food vs. non-food)',
     '',
@@ -364,10 +421,44 @@ async function main() {
     `Top-1 cosine FP: ${thresholdReport.top1Cosine.nonFood.falsePositives.map((x) => `${x.id} (${x.score})`).join(', ') || '_none_'}. FN: ${thresholdReport.top1Cosine.food.falseNegatives.map((x) => `${x.id} (${x.score})`).join(', ') || '_none_'}.`,
     `foodSimilarity FP: ${thresholdReport.foodSimilarity.nonFood.falsePositives.map((x) => `${x.id} (${x.score})`).join(', ') || '_none_'}. FN: ${thresholdReport.foodSimilarity.food.falseNegatives.map((x) => `${x.id} (${x.score})`).join(', ') || '_none_'}.`,
     '',
+    '## Threshold sweep (score ≥ threshold ⇒ predicted food)',
+    '',
+    '| threshold | score | non-food rejected | food accepted | FP | FN |',
+    '|---|---|---|---|---|---|',
+    ...thresholdSweep.flatMap((s) => ['top1Cosine', 'foodSimilarity'].map((k) => {
+      const r = s[k];
+      return `| ${s.threshold} | ${k} | ${r.nonFood.rejected}/${r.nonFood.n} (${r.nonFood.rejectionPct}%) | ${r.food.accepted}/${r.food.n} (${r.food.acceptancePct}%) | ${r.nonFood.acceptedAsFood} | ${r.food.rejectedAsNonFood} |`;
+    })),
+    '',
+    `Best sweep balance (mean of non-food rejection % and food acceptance %): Top-1 cosine threshold **${thresholdSweepBest.top1Cosine?.threshold}** (${thresholdSweepBest.top1Cosine?.balancePct}%), foodSimilarity threshold **${thresholdSweepBest.foodSimilarity?.threshold}** (${thresholdSweepBest.foodSimilarity?.balancePct}%). Production gate is Top-1 cosine ≥ ${BENCH_THRESHOLD}.`,
+    '',
+    '## Weak classes (n ≥ 4 and Top-3 < 70%)',
+    '',
+  ];
+  if (weakClasses.length) {
+    lines.push('| class | bucket | n | Top-1 | Top-3 |', '|---|---|---|---|---|');
+    for (const c of weakClasses) lines.push(`| ${mdCell(c.label)} | ${c.bucket} | ${c.n} | ${c.top1Hits}/${c.n} (${c.top1Pct}%) | ${c.top3Hits}/${c.n} (${c.top3Pct}%) |`);
+  } else {
+    lines.push('_none — every class with n ≥ 4 reaches at least 70% Top-3._');
+  }
+  lines.push(
+    '',
+    '## Per-class accuracy (n ≥ 4, worst Top-3 first)',
+    '',
+  );
+  const bigClasses = perClass.filter((c) => c.n >= 4);
+  if (bigClasses.length) {
+    lines.push('| class | bucket | n | Top-1 | Top-3 |', '|---|---|---|---|---|');
+    for (const c of bigClasses) lines.push(`| ${mdCell(c.label)} | ${c.bucket} | ${c.n} | ${c.top1Hits}/${c.n} (${c.top1Pct}%) | ${c.top3Hits}/${c.n} (${c.top3Pct}%) |`);
+  } else {
+    lines.push('_none (no class with n ≥ 4 in this manifest)._');
+  }
+  lines.push(
+    '',
     '## Misses (expected food not in Top-3)',
     '',
     misses.length ? '| id | bucket | expected | Top-1 (score) | Top-2 | Top-3 | foodSim |' : '_none_',
-  ];
+  );
   if (misses.length) lines.push('|---|---|---|---|---|---|---|');
   for (const m of misses) {
     const t = (i) => (m.top3[i] ? `${m.top3[i].foodId} (${m.top3[i].similarity})` : '–');
@@ -384,7 +475,9 @@ async function main() {
   fs.writeFileSync(path.join(benchDir, 'report.md'), lines.join('\n'));
 
   console.log(`\n[bench:vision] Top-1 ${fmtAcc(summary.overall)} · Top-3 ${fmtAcc3(summary.overall)} (food n=${summary.overall.n})`);
-  console.log(`[bench:vision] de-everyday Top-1 ${fmtAcc(summary['de-everyday'])} Top-3 ${fmtAcc3(summary['de-everyday'])} | ru-east-europe Top-1 ${fmtAcc(summary['ru-east-europe'])} Top-3 ${fmtAcc3(summary['ru-east-europe'])}`);
+  console.log(`[bench:vision] de-everyday Top-1 ${fmtAcc(summary['de-everyday'])} Top-3 ${fmtAcc3(summary['de-everyday'])} | ru-east-europe Top-1 ${fmtAcc(summary['ru-east-europe'])} Top-3 ${fmtAcc3(summary['ru-east-europe'])} | curated de+ru Top-1 ${fmtAcc(summary.curated)} Top-3 ${fmtAcc3(summary.curated)}`);
+  console.log(`[bench:vision] food101-real Top-1 ${fmtAcc(summary['food101-real'])} Top-3 ${fmtAcc3(summary['food101-real'])} | non-food n=${summary.nonFood.n} (${summary.nonFood.curated} curated + ${summary.nonFood.bulk} bulk)`);
+  console.log(`[bench:vision] weak classes (n>=4, Top-3<70%): ${weakClasses.map((c) => `${c.label} ${c.top3Hits}/${c.n} (${c.top3Pct}%)`).join('; ') || 'none'}`);
   console.log(`[bench:vision] food Top-1 cosine: min=${distributions.food.top1Similarity.min} median=${distributions.food.top1Similarity.median} max=${distributions.food.top1Similarity.max}`);
   console.log(`[bench:vision] non-food Top-1 cosine: min=${distributions.nonFood.top1Similarity.min} median=${distributions.nonFood.top1Similarity.median} max=${distributions.nonFood.top1Similarity.max}`);
   console.log(`[bench:vision] food foodSimilarity: min=${distributions.food.foodSimilarity.min} median=${distributions.food.foodSimilarity.median} max=${distributions.food.foodSimilarity.max}`);
@@ -393,6 +486,14 @@ async function main() {
   for (const [label, r] of Object.entries(thresholdReport)) {
     console.log(`[bench:vision] @${BENCH_THRESHOLD} ${label}: non-food FP ${r.nonFood.acceptedAsFood}/${r.nonFood.n} (${r.nonFood.falsePositivePct}%) [${r.nonFood.falsePositives.map((x) => `${x.id}=${x.score}`).join(', ') || 'none'}] · food FN ${r.food.rejectedAsNonFood}/${r.food.n} (${r.food.falseNegativePct}%) [${r.food.falseNegatives.map((x) => `${x.id}=${x.score}`).join(', ') || 'none'}]`);
   }
+  console.log('[bench:vision] threshold sweep @0.16/0.175/0.19/0.20 (non-food rej · food acc):');
+  for (const s of thresholdSweep) {
+    for (const k of ['top1Cosine', 'foodSimilarity']) {
+      const r = s[k];
+      console.log(`[bench:vision]   @${s.threshold} ${k}: non-food rejected ${r.nonFood.rejected}/${r.nonFood.n} (${r.nonFood.rejectionPct}%) FP=${r.nonFood.acceptedAsFood} · food accepted ${r.food.accepted}/${r.food.n} (${r.food.acceptancePct}%) FN=${r.food.rejectedAsNonFood}`);
+    }
+  }
+  console.log(`[bench:vision] sweep best balance: top1Cosine @${thresholdSweepBest.top1Cosine?.threshold} (${thresholdSweepBest.top1Cosine?.balancePct}%) · foodSimilarity @${thresholdSweepBest.foodSimilarity?.threshold} (${thresholdSweepBest.foodSimilarity?.balancePct}%)`);
   console.log(`[bench:vision] misses (${misses.length}): ${misses.map((m) => `${m.id} -> ${m.top1?.foodId} (${m.top1?.similarity})`).join('; ') || 'none'}`);
   if (summary.errors.length) console.log(`[bench:vision] errors: ${summary.errors.join(', ')}`);
   console.log(`[bench:vision] wrote ${path.relative(rootDir, path.join(benchDir, 'results.json'))} + report.md`);

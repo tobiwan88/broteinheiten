@@ -1,6 +1,7 @@
 // OCR benchmark over OFF labels (.cache/off-bench/manifest.json). Uses the EXACT production
 // parser + config from src/lib/core/ml/ocr.ts: deu+eng, OEM.LSTM_ONLY, local static/tessdata, gzip.
-// Run `npm run bench:ocr:fetch` first, then `npm run bench:ocr` (add `--smoke` for a 1-image check).
+// Run `npm run bench:ocr:fetch` first, then `npm run bench:ocr` (add `--smoke` for a 1-image check,
+// `--workers=4` to run items on a pool of concurrent tesseract.js workers).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,9 +14,12 @@ const manifestPath = path.join(benchDir, 'manifest.json');
 const smoke = process.argv.includes('--smoke');
 const psmArg = process.argv.find((a) => a.startsWith('--psm='));
 const psm = psmArg ? psmArg.slice('--psm='.length) : null;
+const workersArg = process.argv.find((a) => a.startsWith('--workers='));
+const workersCount = workersArg ? Number(workersArg.slice('--workers='.length)) : 1;
 const saveBaseline = process.argv.includes('--save-baseline');
 const baselinePath = path.join(benchDir, 'baseline.json');
 if (psm !== null && !/^\d+$/.test(psm)) { console.error(`[bench:ocr] Invalid --psm value: ${psm} (expected e.g. --psm=6)`); process.exit(1); }
+if (!Number.isInteger(workersCount) || workersCount < 1 || workersCount > 16) { console.error(`[bench:ocr] Invalid --workers value: ${workersArg?.slice('--workers='.length)} (expected an integer 1-16, e.g. --workers=4)`); process.exit(1); }
 const num = (v) =>
   typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined;
 const pickNum = (o, ks) => ks.map((k) => num(o?.[k])).find((n) => n !== undefined);
@@ -84,42 +88,60 @@ const groupBy = (list, key) => {
   return Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, summarize(v)]));
 };
 
+async function recognizeItem(worker, item) {
+  const base = { id: item.id, type: item.type, bucket: item.bucket, image: item.image ?? null, gtKh: item.gtKh ?? null, expectedLiquid: item.expectedLiquid ?? null };
+  try {
+    const started = performance.now();
+    const { data } = await worker.recognize(resolveImage(item.image));
+    const parsed = parseNutritionText(data.text ?? '');
+    return {
+      ...base,
+      status: classify(item.type, parsed.khPer100g, item.gtKh),
+      predictedKh: parsed.khPer100g ?? null,
+      diff: parsed.khPer100g !== undefined && item.gtKh !== undefined ? round1(parsed.khPer100g - item.gtKh) : null,
+      isLiquid: parsed.isLiquid === true,
+      warnings: parsed.warnings,
+      ms: Math.round(performance.now() - started),
+      rawText: (data.text ?? '').slice(0, 1200),
+    };
+  } catch (err) {
+    return { ...base, status: 'ERROR', predictedKh: null, diff: null, isLiquid: false, warnings: [String(err?.message ?? err)], ms: null, rawText: '' };
+  }
+}
+
 async function main() {
   const items = loadItems();
   fs.mkdirSync(benchDir, { recursive: true });
-  const results = [];
-  let worker = null;
+  const results = new Array(items.length);
+  const workers = [];
   try {
-    worker = await createWorker('deu+eng', OEM.LSTM_ONLY, {
-      langPath: path.join(rootDir, 'static', 'tessdata'),
-      gzip: true,
-      cacheMethod: 'none',
-    });
-    if (psm !== null) await worker.setParameters({ tessedit_pageseg_mode: String(psm) });
-    for (const [i, item] of items.entries()) {
-      const base = { id: item.id, type: item.type, bucket: item.bucket, image: item.image ?? null, gtKh: item.gtKh ?? null, expectedLiquid: item.expectedLiquid ?? null };
-      try {
-        const started = performance.now();
-        const { data } = await worker.recognize(resolveImage(item.image));
-        const parsed = parseNutritionText(data.text ?? '');
-        results.push({
-          ...base,
-          status: classify(item.type, parsed.khPer100g, item.gtKh),
-          predictedKh: parsed.khPer100g ?? null,
-          diff: parsed.khPer100g !== undefined && item.gtKh !== undefined ? round1(parsed.khPer100g - item.gtKh) : null,
-          isLiquid: parsed.isLiquid === true,
-          warnings: parsed.warnings,
-          ms: Math.round(performance.now() - started),
-          rawText: (data.text ?? '').slice(0, 1200),
+    const created = await Promise.all(
+      Array.from({ length: workersCount }, async () => {
+        const worker = await createWorker('deu+eng', OEM.LSTM_ONLY, {
+          langPath: path.join(rootDir, 'static', 'tessdata'),
+          gzip: true,
+          cacheMethod: 'none',
         });
-      } catch (err) {
-        results.push({ ...base, status: 'ERROR', predictedKh: null, diff: null, isLiquid: false, warnings: [String(err?.message ?? err)], ms: null, rawText: '' });
+        if (psm !== null) await worker.setParameters({ tessedit_pageseg_mode: String(psm) });
+        workers.push(worker);
+        return worker;
+      }),
+    );
+    let next = 0;
+    let done = 0;
+    const runPool = async (worker) => {
+      while (true) {
+        const i = next++;
+        if (i >= items.length) return;
+        const r = await recognizeItem(worker, items[i]);
+        results[i] = r;
+        done++;
+        console.log(`[${done}/${items.length}] ${r.id} (${r.bucket}/${r.type}) -> ${r.status} (${r.ms ?? '-'} ms)`);
       }
-      const r = results[results.length - 1];
-      console.log(`[${i + 1}/${items.length}] ${r.id} (${r.bucket}/${r.type}) -> ${r.status} (${r.ms ?? '-'} ms)`);
-    }
+    };
+    await Promise.all(created.map(runPool));
   } finally {
-    await worker?.terminate();
+    await Promise.allSettled(workers.map((w) => w.terminate()));
   }
 
   const liquidOn = (list) => list.filter((r) => r.isLiquid === (r.expectedLiquid ?? true)).length;
@@ -164,16 +186,18 @@ async function main() {
     `- Generated: ${new Date().toISOString()}`,
     '- Parser: src/lib/core/ml/nutritionParser.ts | Tesseract: deu+eng, OEM.LSTM_ONLY, static/tessdata (gzip), cacheMethod=none',
     `- PSM: ${psm ?? 'default (3)'}${psm ? ' (via --psm)' : ' (tesseract default)'}`,
+    `- Workers: ${workersCount}`,
     `- Items: ${results.length}`, '', '## Summary', '', '```', ...summaryLines, '```', '',
     `## Failures / edge cases (${failures.length})`, '', failureTable, '',
     'Full per-item rawText excerpts (1200 chars), warnings and timings: `results.json`.', '',
   ].join('\n');
 
-  fs.writeFileSync(path.join(benchDir, 'results.json'), JSON.stringify({ generatedAt: new Date().toISOString(), psm: psm ? Number(psm) : null, summary, items: results }, null, 2));
+  fs.writeFileSync(path.join(benchDir, 'results.json'), JSON.stringify({ generatedAt: new Date().toISOString(), psm: psm ? Number(psm) : null, workers: workersCount, summary, items: results }, null, 2));
   fs.writeFileSync(path.join(benchDir, 'report.md'), report);
   console.log('\n[bench:ocr] Summary');
   for (const line of summaryLines) console.log(`  ${line}`);
   console.log(`[bench:ocr] PSM: ${psm ?? 'default (3)'}`);
+  console.log(`[bench:ocr] Workers: ${workersCount}`);
   if (saveBaseline) console.log(`[bench:ocr] Saved baseline to ${path.relative(rootDir, baselinePath)}`);
   console.log(`[bench:ocr] Wrote ${path.relative(rootDir, path.join(benchDir, 'results.json'))} and report.md`);
 }
