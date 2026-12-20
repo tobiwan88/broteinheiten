@@ -2,9 +2,11 @@
 	import Trash2 from 'lucide-svelte/icons/trash-2';
 	import X from 'lucide-svelte/icons/x';
 	import { calculateUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
-	import { getFoodEmoji } from '#lib/core/catalog/meta.ts';
+	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
+	import type { MealEntry } from '#lib/types/index.ts';
+	import FoodIcon from './FoodIcon.svelte';
 
 	interface Props {
 		open: boolean;
@@ -32,6 +34,21 @@
 		if (Number.isNaN(date.getTime())) return '';
 		return date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 	}
+
+	function getEntryCategory(entry: MealEntry) {
+		return entry.foodId ? FOOD_MAP[entry.foodId]?.category : undefined;
+	}
+
+	function getEntryUnit(entry: MealEntry): string {
+		return entry.foodId && FOOD_MAP[entry.foodId]?.isLiquid ? 'ml' : 'g';
+	}
+	let entryRows = $derived(
+		mealStore.entries.map((entry) => ({
+			entry,
+			category: getEntryCategory(entry),
+			amountUnit: getEntryUnit(entry),
+		}))
+	);
 </script>
 
 {#if open}
@@ -42,11 +59,11 @@
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
-		<div class="sheet" role="dialog" aria-modal="true" aria-label="Mahlzeit">
-			<div class="sheet-handle" aria-hidden="true"></div>
-			<header class="sheet-header">
-				<h2 class="sheet-title">Mahlzeit ({mealStore.count})</h2>
-				<button type="button" class="sheet-close" aria-label="Mahlzeit schließen" onclick={onClose}>
+		<div class="sheet meal-sheet" role="dialog" aria-modal="true" aria-label="Mahlzeit">
+			<div class="sheet-handle meal-handle" aria-hidden="true"></div>
+			<header class="sheet-header meal-header">
+				<h2 class="sheet-title meal-title">Mahlzeit ({mealStore.count})</h2>
+				<button type="button" class="sheet-close meal-close" aria-label="Mahlzeit schließen" onclick={onClose}>
 					<X size={18} />
 				</button>
 			</header>
@@ -70,26 +87,32 @@
 					</section>
 
 					<ul class="entry-list">
-						{#each mealStore.entries as entry (entry.id)}
+						{#each entryRows as row (row.entry.id)}
 							<li class="entry-row">
-								<span class="entry-emoji" aria-hidden="true">
-									{entry.foodId ? getFoodEmoji(entry.foodId) : '🏷️'}
-								</span>
+								{#if row.category}
+									<FoodIcon category={row.category} size={20} slot={true} />
+								{:else if row.entry.source === 'barcode'}
+									<FoodIcon kind="barcode" size={20} slot={true} />
+								{:else if row.entry.source === 'ocr'}
+									<FoodIcon kind="label" size={20} slot={true} />
+								{:else}
+									<FoodIcon kind="food" size={20} slot={true} />
+								{/if}
 								<div class="entry-info">
 									<div class="entry-name">
-										{entry.name}{#if entry.variantLabel}<span class="entry-variant"> · {entry.variantLabel}</span>{/if}
+										{row.entry.name}{#if row.entry.variantLabel}<span class="entry-variant"> · {row.entry.variantLabel}</span>{/if}
 									</div>
 									<div class="entry-sub tabular">
-										{Math.round(entry.grams)} g · {formatDecimalDe(entry.carbsGrams)} g KH{#if formatTime(entry.timestamp)} · {formatTime(entry.timestamp)}{/if}
+										{Math.round(row.entry.grams)} {row.amountUnit} · {formatDecimalDe(row.entry.carbsGrams)} g KH{#if formatTime(row.entry.timestamp)} · {formatTime(row.entry.timestamp)}{/if}
 									</div>
 								</div>
 								<div class="entry-right">
-									<span class="entry-value tabular">{formatDecimalDe(calculateUnits(entry.carbsGrams, unitMode))} {unitMode}</span>
+									<span class="entry-value tabular">{formatDecimalDe(calculateUnits(row.entry.carbsGrams, unitMode))} {unitMode}</span>
 									<button
 										type="button"
 										class="icon-delete"
-										aria-label={`${entry.name} entfernen`}
-										onclick={() => mealStore.remove(entry.id)}
+										aria-label={`${row.entry.name} entfernen`}
+										onclick={() => mealStore.remove(row.entry.id)}
 									>
 										<Trash2 size={15} />
 									</button>
@@ -99,11 +122,11 @@
 					</ul>
 
 					<div class="sheet-footer-actions">
-						<button type="button" class="btn btn-danger-ghost" onclick={() => mealStore.clear()}>
+						<button type="button" class="clear-btn" onclick={() => mealStore.clear()}>
 							<Trash2 size={15} />
 							<span>Leeren</span>
 						</button>
-						<button type="button" class="btn btn-secondary" onclick={onClose}>Fertig</button>
+						<button type="button" class="done-btn" onclick={onClose}>Fertig</button>
 					</div>
 				{/if}
 			</div>
@@ -112,6 +135,35 @@
 {/if}
 
 <style>
+	.meal-sheet {
+		background: var(--sheet-bg, #f6f5f1);
+		color: var(--sheet-text, #1b2326);
+		border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
+	}
+
+	@media (min-width: 640px) {
+		.meal-sheet {
+			border-radius: var(--radius-sheet, 28px);
+		}
+	}
+
+	.meal-handle {
+		background: rgba(27, 35, 38, 0.16);
+	}
+
+	.meal-header {
+		border-bottom-color: var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+	}
+
+	.meal-title {
+		color: var(--sheet-text, #1b2326);
+	}
+
+	.meal-close {
+		background: var(--sheet-surface, #eceae4);
+		color: var(--sheet-text, #1b2326);
+	}
+
 	.meal-body {
 		display: flex;
 		flex-direction: column;
@@ -119,17 +171,17 @@
 	}
 
 	.empty-state {
-		padding: 32px 0;
+		padding: 36px 0;
 		text-align: center;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 		font-size: 0.94rem;
 	}
 
 	.total-card {
-		padding: 16px 18px;
-		border-radius: var(--radius-md);
-		background: var(--accent-soft);
-		border: 1px solid var(--accent-border);
+		padding: 18px 20px;
+		border-radius: 18px;
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -139,28 +191,28 @@
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
-		color: var(--accent);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.total-number {
-		font-size: 2.2rem;
+		font-size: 2.35rem;
 		font-weight: 700;
-		letter-spacing: -0.03em;
-		line-height: 1.05;
+		letter-spacing: -0.035em;
+		line-height: 1.02;
 	}
 
 	.total-unit {
-		font-size: 1.05rem;
+		font-size: 1.1rem;
 		font-weight: 700;
+		color: var(--accent, #3f7a5c);
 	}
 
 	.total-meta {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
-		font-size: 0.85rem;
-		color: var(--ink);
-		opacity: 0.78;
+		font-size: 0.84rem;
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.entry-list {
@@ -169,7 +221,7 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		border-top: 1px solid var(--border);
+		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 	}
 
 	.entry-row {
@@ -177,15 +229,7 @@
 		align-items: center;
 		gap: 12px;
 		padding: 12px 0;
-		border-bottom: 1px solid var(--border);
-	}
-
-	.entry-emoji {
-		font-size: 1.35rem;
-		line-height: 1;
-		width: 28px;
-		text-align: center;
-		flex-shrink: 0;
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 	}
 
 	.entry-info {
@@ -196,7 +240,7 @@
 	.entry-name {
 		font-size: 0.94rem;
 		font-weight: 600;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -204,12 +248,12 @@
 
 	.entry-variant {
 		font-weight: 400;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.entry-sub {
-		font-size: 0.8rem;
-		color: var(--muted);
+		font-size: 0.79rem;
+		color: var(--sheet-text-muted, #5c6669);
 		margin-top: 2px;
 	}
 
@@ -221,9 +265,10 @@
 	}
 
 	.entry-value {
-		font-size: 0.95rem;
-		font-weight: 700;
-		color: var(--ink);
+		font-size: 0.94rem;
+		font-weight: 600;
+		color: var(--sheet-text, #1b2326);
+		white-space: nowrap;
 	}
 
 	.icon-delete {
@@ -232,13 +277,13 @@
 		justify-content: center;
 		width: 34px;
 		height: 34px;
-		border-radius: var(--radius-sm);
-		color: var(--muted);
+		border-radius: var(--radius-slot, 10px);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.icon-delete:hover {
-		background: var(--danger-soft);
-		color: var(--danger);
+		background: rgba(180, 35, 24, 0.08);
+		color: var(--danger, #b42318);
 	}
 
 	.sheet-footer-actions {
@@ -247,5 +292,31 @@
 		justify-content: space-between;
 		gap: 12px;
 		padding-top: 4px;
+	}
+
+	.clear-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 40px;
+		padding: 0 12px;
+		border-radius: 12px;
+		font-size: 0.86rem;
+		font-weight: 500;
+		color: var(--danger, #b42318);
+	}
+
+	.clear-btn:hover {
+		background: rgba(180, 35, 24, 0.07);
+	}
+
+	.done-btn {
+		min-height: 46px;
+		padding: 0 22px;
+		border-radius: 14px;
+		background: var(--accent, #3f7a5c);
+		color: var(--accent-text, #ffffff);
+		font-size: 0.94rem;
+		font-weight: 600;
 	}
 </style>

@@ -3,116 +3,148 @@
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
-	import type { BrowseTab } from '#lib/ui/BrowseSheet.svelte';
-	import BrowseSheet from '#lib/ui/BrowseSheet.svelte';
-	import CameraStep from '#lib/ui/CameraStep.svelte';
-	import ConfirmStep from '#lib/ui/ConfirmStep.svelte';
-	import SuggestionsStep from '#lib/ui/SuggestionsStep.svelte';
-	import type { FoodItem, MealEntry } from '#lib/types/index.ts';
+	import type { ConfirmationSubject, FoodItem, MealEntry } from '#lib/types/index.ts';
+	import BrowseSheet, { type BrowseTab } from '#lib/ui/BrowseSheet.svelte';
+	import CameraView from '#lib/ui/CameraView.svelte';
+	import MealSheet from '#lib/ui/MealSheet.svelte';
+	import ObservabilitySheet from '#lib/ui/ObservabilitySheet.svelte';
+	import ResultSheet from '#lib/ui/ResultSheet.svelte';
+	import SuggestionsSheet from '#lib/ui/SuggestionsSheet.svelte';
 
 	let browseOpen = $state(false);
-	let browseInitialTab = $state<BrowseTab>('all');
-	let currentFileName = $state('Foto');
+	let browseTab = $state<BrowseTab>('all');
+	let mealOpen = $state(false);
+	let labOpen = $state(false);
 	let toastMessage = $state<string | null>(null);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+	let hasActiveSheet = $derived(
+		sessionStore.step !== 'capture' || browseOpen || mealOpen || labOpen
+	);
 
 	function showToast(message: string) {
 		toastMessage = message;
 		if (toastTimer) clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => {
 			toastMessage = null;
+			toastTimer = null;
 		}, 2600);
 	}
 
-	$effect(() => {
-		return () => {
-			if (toastTimer) {
-				clearTimeout(toastTimer);
-				toastTimer = null;
-			}
-		};
-	});
-
-	function openBrowse(tab: BrowseTab) {
-		browseInitialTab = tab;
+	function openBrowse(tab: BrowseTab = 'all') {
+		browseTab = tab;
 		browseOpen = true;
 	}
 
 	function handleAnalyzeFile(file: File) {
-		currentFileName = file.name || 'Foto';
+		browseOpen = false;
+		mealOpen = false;
+		labOpen = false;
 		void sessionStore.analyzeFile(file);
 	}
 
-	function handlePickFood(food: FoodItem, source: 'vision' | 'manual' = 'manual', confidence?: number) {
+	function handlePickFood(food: FoodItem, source: 'vision' | 'manual', confidence?: number) {
+		browseOpen = false;
 		sessionStore.pickFood(food, source, confidence);
 	}
 
-	function handleAddEntry(entry: MealEntry, options?: { stayOnStep?: boolean }) {
-		mealStore.add(entry);
-		const unit = settingsStore.unitMode;
-		const val = unit === 'BE' ? entry.be : entry.ke;
-		showToast(`${entry.name} (${formatDecimalDe(val)} ${unit}) hinzugefügt`);
-		if (!options?.stayOnStep) {
-			sessionStore.reset();
+	function handlePickFromBrowse(food: FoodItem) {
+		browseOpen = false;
+		sessionStore.pickFood(food, 'manual');
+	}
+
+	function handleConfirmNutrition(subject: ConfirmationSubject) {
+		if (subject.kind === 'nutrition') {
+			sessionStore.pickOcrOrBarcode(subject);
 		}
 	}
+
+	function handleConfirmMealEntry(entry: MealEntry) {
+		mealStore.add(entry);
+		const unitMode = settingsStore.unitMode;
+		const val = unitMode === 'BE' ? entry.be : entry.ke;
+		showToast(`${entry.name} (+${formatDecimalDe(val)} ${unitMode}) hinzugefügt`);
+	}
+
+	function handleAddMore() {
+		sessionStore.reset();
+	}
+
+	$effect(() => {
+		return () => {
+			if (toastTimer) clearTimeout(toastTimer);
+		};
+	});
 </script>
 
-<svelte:head>
-	<title>Broteinheiten</title>
-</svelte:head>
-
-{#if sessionStore.step === 'capture'}
-	<CameraStep
-		onOpenBrowse={openBrowse}
+<main class="optic-app">
+	<CameraView
+		dimmed={hasActiveSheet}
+		frozenImageUrl={sessionStore.imageUrl}
 		onAnalyzeFile={handleAnalyzeFile}
 		onPickFood={handlePickFood}
+		onOpenDrinks={() => openBrowse('getraenke')}
+		onOpenSearch={() => openBrowse('all')}
+		onOpenLab={() => (labOpen = true)}
 	/>
-{:else if sessionStore.step === 'suggestions'}
-	<SuggestionsStep
-		fileName={currentFileName}
-		onOpenBrowse={openBrowse}
-		onPickFood={handlePickFood}
-		onBack={() => sessionStore.reset()}
-	/>
-{:else if sessionStore.step === 'confirm' && sessionStore.selectedSubject}
-	<ConfirmStep
-		subject={sessionStore.selectedSubject}
-		onAddEntry={handleAddEntry}
-		onNewPhoto={() => sessionStore.reset()}
-		onBack={() => sessionStore.backToSuggestions()}
-	/>
-{/if}
 
-<BrowseSheet
-	open={browseOpen}
-	initialTab={browseInitialTab}
-	onClose={() => (browseOpen = false)}
-	onPickFood={(food) => handlePickFood(food, 'manual')}
-/>
+	{#if sessionStore.step === 'suggestions'}
+		<SuggestionsSheet
+			onPickFood={handlePickFood}
+			onConfirmNutrition={handleConfirmNutrition}
+			onOpenBrowse={openBrowse}
+			onClose={() => sessionStore.reset()}
+		/>
+	{:else if sessionStore.step === 'confirm' && sessionStore.selectedSubject}
+		<ResultSheet
+			subject={sessionStore.selectedSubject}
+			onConfirm={handleConfirmMealEntry}
+			onAddMore={handleAddMore}
+			onOpenMeal={() => (mealOpen = true)}
+			onBack={sessionStore.result ? () => sessionStore.backToSuggestions() : undefined}
+		/>
+	{/if}
 
-{#if toastMessage}
-	<div class="toast" role="status" aria-live="polite">{toastMessage}</div>
-{/if}
+	<BrowseSheet
+		open={browseOpen}
+		initialTab={browseTab}
+		onClose={() => (browseOpen = false)}
+		onPickFood={handlePickFromBrowse}
+	/>
+
+	<MealSheet open={mealOpen} onClose={() => (mealOpen = false)} />
+	<ObservabilitySheet open={labOpen} onClose={() => (labOpen = false)} />
+
+	{#if toastMessage}
+		<div class="optic-toast" role="status" aria-live="polite">{toastMessage}</div>
+	{/if}
+</main>
 
 <style>
-	.toast {
-		position: fixed;
-		left: 50%;
-		bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-		transform: translateX(-50%);
-		z-index: 50;
-		max-width: calc(100vw - 36px);
-		padding: 10px 16px;
-		border-radius: var(--radius-pill);
-		background: rgba(20, 22, 24, 0.92);
-		color: #ffffff;
-		font-size: 0.86rem;
-		font-weight: 600;
-		box-shadow: 0 6px 20px rgba(20, 22, 24, 0.22);
-		white-space: nowrap;
+	.optic-app {
+		position: relative;
+		width: 100%;
+		height: 100dvh;
 		overflow: hidden;
-		text-overflow: ellipsis;
+		background: #111314;
+	}
+
+	.optic-toast {
+		position: fixed;
+		top: max(16px, env(safe-area-inset-top));
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 90;
+		padding: 10px 18px;
+		border-radius: var(--radius-pill);
+		background: rgba(24, 24, 24, 0.86);
+		color: #ffffff;
+		font-size: 13px;
+		font-weight: 600;
+		backdrop-filter: var(--glass-blur);
+		-webkit-backdrop-filter: var(--glass-blur);
+		border: 1px solid var(--glass-border);
+		white-space: nowrap;
 		pointer-events: none;
 	}
 </style>

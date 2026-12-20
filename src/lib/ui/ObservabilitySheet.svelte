@@ -174,10 +174,10 @@
 		}}
 	>
 		<div class="sheet lab-sheet" role="dialog" aria-modal="true" aria-label="Labor & Diagnose">
-			<div class="sheet-handle" aria-hidden="true"></div>
-			<header class="sheet-header">
-				<h2 class="sheet-title">Labor &amp; Diagnose</h2>
-				<button type="button" class="sheet-close" aria-label="Labor schließen" onclick={onClose}>
+			<div class="sheet-handle lab-handle" aria-hidden="true"></div>
+			<header class="sheet-header lab-header">
+				<h2 class="sheet-title lab-title">Labor &amp; Diagnose</h2>
+				<button type="button" class="sheet-close lab-close" aria-label="Labor schließen" onclick={onClose}>
 					<X size={18} />
 				</button>
 			</header>
@@ -261,10 +261,10 @@
 					</div>
 					<div class="setting-row">
 						<span>Backend</span>
-						<div class="segmented" role="radiogroup" aria-label="Execution-Backend">
+						<div class="lab-segmented" role="radiogroup" aria-label="Execution-Backend">
 							<button
 								type="button"
-								class="segmented-item"
+								class="lab-seg-item"
 								role="radio"
 								aria-checked={settingsStore.backend === 'wasm'}
 								onclick={() => settingsStore.setBackend('wasm')}
@@ -273,7 +273,7 @@
 							</button>
 							<button
 								type="button"
-								class="segmented-item"
+								class="lab-seg-item"
 								role="radio"
 								aria-checked={settingsStore.backend === 'webgpu'}
 								onclick={() => settingsStore.setBackend('webgpu')}
@@ -337,10 +337,10 @@
 						</div>
 					</div>
 					<div class="lab-actions">
-						<button type="button" class="btn btn-secondary btn-compact" onclick={handleClearCache}>
+						<button type="button" class="lab-btn-secondary btn-compact" onclick={handleClearCache}>
 							Cache leeren
 						</button>
-						<button type="button" class="btn btn-secondary btn-compact" onclick={handleReleaseMemory}>
+						<button type="button" class="lab-btn-secondary btn-compact" onclick={handleReleaseMemory}>
 							RAM freigeben
 						</button>
 					</div>
@@ -382,11 +382,11 @@
 
 				<!-- Export -->
 				<section class="lab-section lab-export">
-					<button type="button" class="btn btn-secondary btn-compact" onclick={handleCopyJson}>
+					<button type="button" class="lab-btn-secondary btn-compact" onclick={handleCopyJson}>
 						<Copy size={15} />
 						<span>Telemetrie-JSON kopieren</span>
 					</button>
-					<button type="button" class="btn btn-primary btn-compact" onclick={handleExportJson}>
+					<button type="button" class="lab-btn-primary btn-compact" onclick={handleExportJson}>
 						<Download size={15} />
 						<span>Exportieren</span>
 					</button>
@@ -399,6 +399,32 @@
 <style>
 	.lab-sheet {
 		height: min(88dvh, 780px);
+		background: var(--sheet-bg, #f6f5f1);
+		color: var(--sheet-text, #1b2326);
+		border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
+	}
+
+	@media (min-width: 640px) {
+		.lab-sheet {
+			border-radius: var(--radius-sheet, 28px);
+		}
+	}
+
+	.lab-handle {
+		background: rgba(27, 35, 38, 0.16);
+	}
+
+	.lab-header {
+		border-bottom-color: var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+	}
+
+	.lab-title {
+		color: var(--sheet-text, #1b2326);
+	}
+
+	.lab-close {
+		background: var(--sheet-surface, #eceae4);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.lab-body {
@@ -408,11 +434,11 @@
 	}
 
 	.lab-feedback {
-		padding: 9px 12px;
-		border-radius: var(--radius-sm);
-		background: var(--accent-soft);
-		border: 1px solid var(--accent-border);
-		color: var(--accent);
+		padding: 10px 12px;
+		border-radius: 12px;
+		background: #ffffff;
+		border: 1px solid rgba(63, 122, 92, 0.28);
+		color: var(--accent, #3f7a5c);
 		font-size: 0.85rem;
 		font-weight: 600;
 	}
@@ -431,22 +457,22 @@
 	}
 
 	.section-heading {
-		font-size: 0.78rem;
+		font-size: 0.76rem;
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.btn-link {
 		font-size: 0.82rem;
 		font-weight: 600;
-		color: var(--accent);
+		color: var(--accent, #3f7a5c);
 	}
 
 	.lab-empty {
 		font-size: 0.88rem;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.vitals-grid {
@@ -456,10 +482,10 @@
 	}
 
 	.vital-tile {
-		padding: 10px 12px;
-		border-radius: var(--radius-md);
-		background: var(--bg);
-		border: 1px solid var(--border);
+		padding: 11px 13px;
+		border-radius: 14px;
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
@@ -468,18 +494,19 @@
 	.vital-label {
 		font-size: 0.74rem;
 		font-weight: 600;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.vital-value {
 		font-size: 0.98rem;
 		font-weight: 700;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.spans-table-wrap {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		border-radius: 14px;
+		background: #ffffff;
 		overflow-x: auto;
 	}
 
@@ -493,7 +520,7 @@
 	.spans-table td {
 		padding: 8px 10px;
 		text-align: right;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		white-space: nowrap;
 	}
 
@@ -507,14 +534,14 @@
 	}
 
 	.spans-table th {
-		background: var(--bg);
+		background: var(--sheet-surface, #eceae4);
 		font-weight: 600;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.span-name {
 		font-weight: 600;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.setting-row,
@@ -523,16 +550,42 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 8px 0;
-		border-bottom: 1px solid var(--border);
+		padding: 9px 0;
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		font-size: 0.9rem;
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.setting-info {
+		font-size: 0.78rem;
+		font-weight: 500;
+		color: var(--sheet-text-muted, #5c6669);
+		text-align: right;
+	}
+
+	.lab-segmented {
+		display: inline-flex;
+		align-items: center;
+		padding: 3px;
+		border-radius: var(--radius-pill, 999px);
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		gap: 2px;
+	}
+
+	.lab-seg-item {
+		min-height: 30px;
+		padding: 0 11px;
+		border-radius: var(--radius-pill, 999px);
 		font-size: 0.8rem;
 		font-weight: 600;
-		color: var(--muted);
-		text-align: right;
+		color: var(--sheet-text-muted, #5c6669);
+	}
+
+	.lab-seg-item[aria-checked='true'] {
+		background: #ffffff;
+		color: var(--sheet-text, #1b2326);
+		box-shadow: 0 1px 2px rgba(27, 35, 38, 0.08);
 	}
 
 	.packs-list {
@@ -550,24 +603,25 @@
 	.pack-name {
 		font-size: 0.89rem;
 		font-weight: 600;
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.pack-desc {
 		font-size: 0.77rem;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.toggle-row input[type='checkbox'] {
 		width: 18px;
 		height: 18px;
-		accent-color: var(--accent);
+		accent-color: var(--accent, #3f7a5c);
 		flex-shrink: 0;
 	}
 
 	.diag-list {
 		display: flex;
 		flex-direction: column;
-		border-top: 1px solid var(--border);
+		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 	}
 
 	.diag-kv {
@@ -575,18 +629,18 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 8px 0;
-		border-bottom: 1px solid var(--border);
+		padding: 9px 0;
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		font-size: 0.86rem;
 	}
 
 	.diag-kv-key {
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.diag-kv-val {
 		font-weight: 600;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 		text-align: right;
 	}
 
@@ -599,14 +653,35 @@
 
 	.lab-export {
 		flex-direction: row;
-		padding-top: 4px;
-		border-top: 1px solid var(--border);
+		padding-top: 8px;
+		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+	}
+
+	.lab-btn-secondary,
+	.lab-btn-primary {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 7px;
+		border-radius: 14px;
+		font-weight: 600;
+	}
+
+	.lab-btn-secondary {
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		color: var(--sheet-text, #1b2326);
+	}
+
+	.lab-btn-primary {
+		background: var(--accent, #3f7a5c);
+		color: var(--accent-text, #ffffff);
 	}
 
 	.btn-compact {
 		flex: 1;
 		min-height: 44px;
-		font-size: 0.86rem;
+		font-size: 0.85rem;
 		padding: 0 12px;
 		white-space: nowrap;
 	}
@@ -618,10 +693,10 @@
 	}
 
 	.bench-card {
-		padding: 10px 12px;
-		border-radius: var(--radius-md);
-		background: var(--bg);
-		border: 1px solid var(--border);
+		padding: 11px 13px;
+		border-radius: 14px;
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -637,12 +712,12 @@
 
 	.bench-route {
 		font-weight: 700;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.bench-time {
 		font-size: 0.76rem;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.bench-metrics {
@@ -650,12 +725,12 @@
 		flex-wrap: wrap;
 		gap: 10px;
 		font-size: 0.8rem;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.bench-error {
 		font-size: 0.78rem;
-		color: var(--danger);
+		color: var(--danger, #b42318);
 		font-weight: 500;
 	}
 </style>

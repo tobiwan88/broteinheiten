@@ -9,9 +9,9 @@
 	} from '#lib/core/catalog/bls.ts';
 	import { getFoodsByPacks } from '#lib/core/catalog/foods.ts';
 	import { normalizeSearchText, scoreFuzzyMatch } from '#lib/core/catalog/fuzzy.ts';
-	import { getFoodEmoji } from '#lib/core/catalog/meta.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { BlsEntry, FoodCategory, FoodItem } from '#lib/types/index.ts';
+	import FoodIcon from './FoodIcon.svelte';
 
 	export type BrowseTab = 'all' | FoodCategory | 'bls';
 
@@ -143,6 +143,13 @@
 		return { portion, units, unitText };
 	}
 
+	let displayRows = $derived(
+		rows.map((row) => ({
+			...row,
+			meta: getRowDisplay(row),
+		}))
+	);
+
 	function handleSelect(food: FoodItem) {
 		onPickFood(food);
 		onClose();
@@ -158,17 +165,17 @@
 		}}
 	>
 		<div class="sheet browse-sheet" role="dialog" aria-modal="true" aria-label={dialogTitle}>
-			<div class="sheet-handle" aria-hidden="true"></div>
-			<header class="sheet-header">
-				<h2 class="sheet-title">{dialogTitle}</h2>
-				<button type="button" class="sheet-close" aria-label="Suche schließen" onclick={onClose}>
+			<div class="sheet-handle browse-handle" aria-hidden="true"></div>
+			<header class="sheet-header browse-header">
+				<h2 class="sheet-title browse-title">{dialogTitle}</h2>
+				<button type="button" class="sheet-close browse-close" aria-label="Suche schließen" onclick={onClose}>
 					<X size={18} />
 				</button>
 			</header>
 
 			<div class="browse-controls">
 				<div class="search-field">
-					<Search size={16} class="search-icon" />
+					<Search size={16} />
 					<input
 						type="search"
 						aria-label="Lebensmittel oder Getränke suchen"
@@ -211,23 +218,21 @@
 					</p>
 				{:else}
 					<div class="browse-list">
-						{#each rows as row (row.key)}
+						{#each displayRows as row (row.key)}
 							<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
-								<span class="row-emoji" aria-hidden="true">
-									{getFoodEmoji(row.food.id, row.food.category)}
-								</span>
+								<FoodIcon category={row.food.category} size={20} slot={true} />
 								<div class="row-main">
 									<div class="row-title-line">
 										<span class="row-name">{row.food.nameDe}</span>
 										{#if row.isBls}
-											<span class="badge-muted row-badge">BLS 4.0</span>
+											<span class="row-badge">BLS 4.0</span>
 										{/if}
 									</div>
 									<div class="row-sub tabular">
-										{getRowDisplay(row).portion.grams} {getRowDisplay(row).unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {getRowDisplay(row).unitText}
+										{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
 									</div>
 								</div>
-								<span class="row-be tabular">{formatDecimalDe(getRowDisplay(row).units)} {unitMode}</span>
+								<span class="row-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
 							</button>
 						{/each}
 					</div>
@@ -240,11 +245,37 @@
 <style>
 	.browse-sheet {
 		height: min(86dvh, 760px);
+		background: var(--sheet-bg, #f6f5f1);
+		color: var(--sheet-text, #1b2326);
+		border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
+	}
+
+	@media (min-width: 640px) {
+		.browse-sheet {
+			border-radius: var(--radius-sheet, 28px);
+		}
+	}
+
+	.browse-handle {
+		background: rgba(27, 35, 38, 0.16);
+	}
+
+	.browse-header {
+		border-bottom-color: var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+	}
+
+	.browse-title {
+		color: var(--sheet-text, #1b2326);
+	}
+
+	.browse-close {
+		background: var(--sheet-surface, #eceae4);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.browse-controls {
 		padding: 12px 20px 10px;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
@@ -257,15 +288,15 @@
 		gap: 8px;
 		padding: 0 12px;
 		min-height: 44px;
-		border-radius: var(--radius-md);
-		background: var(--surface-subtle);
-		border: 1px solid var(--border);
-		color: var(--muted);
+		border-radius: 14px;
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.search-field:focus-within {
-		border-color: var(--accent-border);
-		background: var(--surface);
+		border-color: var(--accent, #3f7a5c);
+		background: #ffffff;
 	}
 
 	.search-field input {
@@ -274,8 +305,12 @@
 		border: 0;
 		background: transparent;
 		font-size: 16px;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 		outline: none;
+	}
+
+	.search-field input::placeholder {
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.search-field input::-webkit-search-cancel-button {
@@ -288,9 +323,9 @@
 		justify-content: center;
 		width: 24px;
 		height: 24px;
-		border-radius: var(--radius-pill);
-		background: var(--border-strong);
-		color: var(--ink);
+		border-radius: var(--radius-pill, 999px);
+		background: rgba(27, 35, 38, 0.12);
+		color: var(--sheet-text, #1b2326);
 	}
 
 	.tabs-scroll {
@@ -309,30 +344,31 @@
 		flex-shrink: 0;
 		min-height: 34px;
 		padding: 0 12px;
-		border-radius: var(--radius-pill);
-		background: var(--surface-subtle);
-		border: 1px solid var(--border);
-		color: var(--muted);
+		border-radius: var(--radius-pill, 999px);
+		background: var(--sheet-surface, #eceae4);
+		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		color: var(--sheet-text-muted, #5c6669);
 		font-size: 0.82rem;
-		font-weight: 600;
+		font-weight: 500;
 		white-space: nowrap;
 		transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 	}
 
 	.tab-pill[aria-selected='true'] {
-		background: var(--accent);
-		border-color: var(--accent);
+		background: var(--sheet-text, #1b2326);
+		border-color: var(--sheet-text, #1b2326);
 		color: #ffffff;
+		font-weight: 600;
 	}
 
 	.browse-body {
-		padding: 8px 20px 20px;
+		padding: 6px 20px 22px;
 	}
 
 	.status-note {
 		padding: 36px 0;
 		text-align: center;
-		color: var(--muted);
+		color: var(--sheet-text-muted, #5c6669);
 		font-size: 0.92rem;
 	}
 
@@ -346,23 +382,15 @@
 		align-items: center;
 		gap: 12px;
 		width: 100%;
-		min-height: 56px;
+		min-height: 60px;
 		padding: 10px 4px;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		text-align: left;
 		transition: background-color 100ms ease;
 	}
 
 	.browse-row:hover {
-		background: var(--bg);
-	}
-
-	.row-emoji {
-		width: 28px;
-		text-align: center;
-		font-size: 1.35rem;
-		line-height: 1;
-		flex-shrink: 0;
+		background: rgba(27, 35, 38, 0.03);
 	}
 
 	.row-main {
@@ -379,28 +407,32 @@
 	.row-name {
 		font-size: 0.94rem;
 		font-weight: 600;
-		color: var(--ink);
+		color: var(--sheet-text, #1b2326);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
 	.row-badge {
-		padding: 1px 6px;
+		padding: 2px 6px;
+		border-radius: var(--radius-pill, 999px);
+		background: var(--sheet-surface, #eceae4);
+		color: var(--sheet-text-muted, #5c6669);
 		font-size: 0.68rem;
+		font-weight: 600;
 		flex-shrink: 0;
 	}
 
 	.row-sub {
 		margin-top: 2px;
-		font-size: 0.79rem;
-		color: var(--muted);
+		font-size: 0.78rem;
+		color: var(--sheet-text-muted, #5c6669);
 	}
 
 	.row-be {
 		font-size: 0.9rem;
-		font-weight: 700;
-		color: var(--accent);
+		font-weight: 600;
+		color: var(--sheet-text, #1b2326);
 		white-space: nowrap;
 		flex-shrink: 0;
 	}
