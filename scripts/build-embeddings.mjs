@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ort from 'onnxruntime-node';
-import { VISION_FOODS } from '../src/data/foods.ts';
+import { VISION_FOODS } from '../src/lib/core/catalog/foods.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -11,7 +11,7 @@ const HF_REPO = 'felixhrdyn/mobileclip2-s0-onnx';
 const TEXT_MODEL_FILE = 'text_model_quantized.onnx';
 const TOKENIZER_FILE = 'tokenizer.json';
 const CACHE_DIR = path.join(rootDir, '.cache', 'mobileclip2');
-const OUTPUT_FILE = path.join(rootDir, 'public', 'models', 'food-embeddings.json');
+const OUTPUT_FILE = path.join(rootDir, 'static', 'models', 'food-embeddings.json');
 
 const CONTEXT_LENGTH = 77;
 const EMBED_DIM = 512;

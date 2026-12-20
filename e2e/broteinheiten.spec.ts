@@ -133,7 +133,7 @@ test('2. Deutsche Nährwerttabelle End-to-End: Tesseract.js v7 OCR erkennt 52 g 
   await expect(khInput).toHaveValue(/^52([.,]0)?$/);
 
   // Weiter zu Schritt 3 und deterministische BE-Berechnung bestätigen (52 g / 12 = 4,3 BE)
-  await page.getByRole('button', { name: /Portion & BE bestätigen/ }).click();
+  await page.getByRole('button', { name: /Portion & BE (wählen|bestätigen)/ }).click();
   await expect(page.getByLabel('Schritt 3: Ergebnis bestätigen')).toBeVisible();
   await expect(page.locator('.hero-be-value')).toHaveText('4,3');
   await expect(page.locator('.hero-be-unit')).toHaveText('BE');
@@ -200,6 +200,14 @@ test('4. Live-Webcam-Sucher & Labor-Panel (Benchmarks & Cache-Status)', async ({
       })
       .toBeGreaterThan(0);
 
+    // Live-Erkennung ist standardmäßig aktiv und liefert echte Top-3-Kandidaten + Latenz
+    const liveToggle = page.getByRole('button', { name: /Live-Erkennung/ });
+    await expect(liveToggle).toHaveAttribute('aria-pressed', 'true');
+    const livePills = page.locator('.live-pill');
+    await expect(livePills).toHaveCount(3, { timeout: 150_000 });
+    await expect(page.locator('.live-ms')).toContainText(/\d+\s*ms/);
+    await expect(page.locator('.live-status')).toHaveCount(0);
+
     const captureBtn = page.getByRole('button', { name: /Auslösen & prüfen/ });
     await expect(captureBtn).toBeEnabled();
     await captureBtn.click();
@@ -232,6 +240,15 @@ test('4. Live-Webcam-Sucher & Labor-Panel (Benchmarks & Cache-Status)', async ({
   await expect(cacheRow).toBeVisible();
   await expect(cacheRow.locator('.diag-kv-val')).not.toHaveText('Lade…');
   await expect(cacheRow.locator('.diag-kv-val')).toContainText(/OPFS|Cache API|Keiner/);
+
+  // Performance Spans wurden erfasst & angezeigt
+  await expect(dialog.getByRole('heading', { name: 'Performance Spans' })).toBeVisible();
+  const spansTable = dialog.locator('.spans-table tbody');
+  await expect(spansTable.locator('tr').first()).toContainText(/\d+\s*ms/);
+  if (browserName === 'chromium') {
+    await expect(spansTable).toContainText('vision.live');
+  }
+  await expect(spansTable).toContainText(/pipeline\./);
 
   // Mindestens ein echter Benchmark-Lauf aufgezeichnet
   await expect(dialog.getByText(/Benchmark-Historie \([1-9]\d*\)/)).toBeVisible();
@@ -284,4 +301,14 @@ test('5. 1-Tap-Getränke (ml, Normal vs. Zero) & Kategorien-/BLS-4.0-Sheet', asy
   await expect(page.locator('.hero-be-unit')).toHaveText('BE');
   await expect(page.locator('.hero-be-value')).toHaveText('1,6');
   await expect(page.locator('.hero-be-sub')).toContainText('18,8 g Kohlenhydrate');
+});
+
+test('6. SvelteKit Health-Endpoint antwortet sauber', async ({ request }) => {
+  const res = await request.get('/api/health');
+  expect(res.ok()).toBe(true);
+  const body = await res.json();
+  expect(body).toMatchObject({
+    ok: true,
+    runtime: 'sveltekit',
+  });
 });

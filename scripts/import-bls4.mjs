@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const DEFAULT_OUTPUT = path.join(rootDir, 'public', 'data', 'bls4-catalog.json');
+const DEFAULT_OUTPUT = path.join(rootDir, 'static', 'data', 'bls4-catalog.json');
 
 /**
  * Konvertiert eine lokal von blsdb.de (DOI 10.25826/Data20251217-134202-0, CC BY 4.0)
- * heruntergeladene BLS-4.0-CSV/TSV-Datei in das kompakte `public/data/bls4-catalog.json`-Format.
+ * heruntergeladene BLS-4.0-CSV/TSV-Datei in das kompakte `static/data/bls4-catalog.json`-Format.
  *
  * Lizenzhinweis (CC BY 4.0):
  * Quelle: Max Rubner-Institut (MRI), Bundeslebensmittelschlüssel (BLS) Version 4.0,
@@ -18,7 +18,7 @@ const DEFAULT_OUTPUT = path.join(rootDir, 'public', 'data', 'bls4-catalog.json')
 function printHelp() {
   console.log(`
 Verwendung:
-  node scripts/import-bls4.mjs <pfad-zur-bls4.csv|tsv> [--output public/data/bls4-catalog.json]
+  node scripts/import-bls4.mjs <pfad-zur-bls4.csv|tsv> [--output static/data/bls4-catalog.json]
   npm run import:bls4 -- <pfad-zur-bls4.csv|tsv>
 
 Erwartete Quelle:
