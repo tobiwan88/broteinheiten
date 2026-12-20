@@ -363,33 +363,33 @@
 							Foto hochladen oder hierher ziehen
 						</button>
 					{/if}
-
-					{#if cameraReady && (displayCandidates.length > 0 || (!hasFirstFrame && liveStatus))}
-						<div class="live-anchor">
-							{#if displayCandidates.length > 0}
-								<div class="live-pills">
-									{#each displayCandidates as item (item.candidate.foodId)}
-										<button
-											type="button"
-											class="live-pill"
-											onclick={() => pickLiveCandidate(item.candidate)}
-										>
-											<span class="live-pill-icon" aria-hidden="true">
-												<FoodIcon category={item.candidate.category} size={16} />
-											</span>
-											<span class="live-pill-label">
-												{item.candidate.nameDe}{#if item.estimate}&nbsp;·&nbsp;<span class="tabular">{item.estimate}</span>{/if}
-											</span>
-										</button>
-									{/each}
-								</div>
-							{:else if !hasFirstFrame && liveStatus}
-								<span class="live-status" role="status">{liveStatus}</span>
-							{/if}
-						</div>
-					{/if}
 				</div>
 			</div>
+
+			{#if cameraReady && (displayCandidates.length > 0 || (!hasFirstFrame && liveStatus))}
+				<div class="live-anchor">
+					{#if displayCandidates.length > 0}
+						<div class="live-pills">
+							{#each displayCandidates as item (item.candidate.foodId)}
+								<button
+									type="button"
+									class="live-pill"
+									onclick={() => pickLiveCandidate(item.candidate)}
+								>
+									<span class="live-pill-icon" aria-hidden="true">
+										<FoodIcon category={item.candidate.category} size={17} />
+									</span>
+									<span class="live-pill-label">
+										{item.candidate.nameDe}{#if item.estimate}&nbsp;·&nbsp;<span class="tabular">{item.estimate}</span>{/if}
+									</span>
+								</button>
+							{/each}
+						</div>
+					{:else if !hasFirstFrame && liveStatus}
+						<span class="live-status" role="status">{liveStatus}</span>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 
 		<div class={['dim-scrim', dimmed && 'is-visible']} aria-hidden="true"></div>
@@ -552,40 +552,43 @@
 	}
 
 	.live-anchor {
-		position: absolute;
-		left: 10px;
-		right: 10px;
-		bottom: 10px;
+		position: fixed;
+		left: 20px;
+		right: 20px;
+		bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+		z-index: 32;
+		max-width: 380px;
+		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
-		align-items: flex-start;
-		gap: 6px;
+		align-items: center;
+		gap: 8px;
 		pointer-events: none;
 	}
 
 	.live-pills {
 		display: flex;
 		flex-direction: column;
-		align-items: flex-start;
-		gap: 6px;
-		max-width: 100%;
+		align-items: center;
+		gap: 7px;
+		width: 100%;
 	}
 
 	.live-pill {
 		pointer-events: auto;
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
+		gap: 8px;
 		max-width: 100%;
-		min-height: 36px;
-		padding: 6px 12px 6px 9px;
+		min-height: 42px;
+		padding: 8px 16px 8px 12px;
 		border-radius: var(--radius-pill);
 		background: var(--glass-bg);
 		border: 1px solid var(--glass-border);
 		backdrop-filter: var(--glass-blur);
 		-webkit-backdrop-filter: var(--glass-blur);
-		color: rgba(255, 255, 255, 0.95);
-		font-size: 0.84rem;
+		color: rgba(255, 255, 255, 0.96);
+		font-size: 0.9rem;
 		font-weight: 500;
 		letter-spacing: -0.01em;
 		transition: background-color 120ms ease, transform 90ms ease;

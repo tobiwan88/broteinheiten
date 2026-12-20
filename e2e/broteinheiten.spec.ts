@@ -177,8 +177,8 @@ test('4. Fullscreen-Live-Kamera, Live-Pills & Labor-Panel (Spans & Cache)', asyn
     await expect(livePills.first()).not.toContainText('%');
     await expect(page.locator('.live-status')).toHaveCount(0);
 
-    // Auslösen über nativen Auslöser im BottomDock
-    await page.getByRole('button', { name: /Auslösen & prüfen/ }).click();
+    // Etikett/Barcode-Scan im BottomDock auslösen
+    await page.getByRole('button', { name: /Etikett oder Barcode scannen/ }).click();
 
     // Warten bis Analyse abgeschlossen ist (entweder Vision-Kandidaten oder OCR)
     await expect(

@@ -48,12 +48,15 @@
 
 		<button
 			type="button"
-			class={['shutter-btn', !cameraReady && 'is-fallback']}
-			aria-label="Auslösen & prüfen"
+			class="dock-side-action dock-center"
+			aria-label="Etikett oder Barcode scannen"
 			tabindex={hidden ? -1 : 0}
 			onclick={handleShutterClick}
 		>
-			<span class="shutter-core" aria-hidden="true"></span>
+			<span class="dock-glass-circle" aria-hidden="true">
+				<FoodIcon kind="barcode" size={20} />
+			</span>
+			<span class="dock-label">Etikett</span>
 		</button>
 
 		<button
@@ -100,12 +103,12 @@
 	}
 
 	.dock-inner {
-		max-width: 380px;
+		max-width: 340px;
 		margin: 0 auto;
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: repeat(3, 1fr);
 		align-items: end;
-		gap: 16px;
+		gap: 12px;
 	}
 
 	.dock-side-action {
@@ -117,13 +120,16 @@
 		color: #ffffff;
 	}
 
-	.bottom-dock.is-hidden .dock-side-action,
-	.bottom-dock.is-hidden .shutter-btn {
+	.bottom-dock.is-hidden .dock-side-action {
 		pointer-events: none;
 	}
 
 	.dock-left {
 		justify-self: start;
+	}
+
+	.dock-center {
+		justify-self: center;
 	}
 
 	.dock-right {
@@ -163,43 +169,6 @@
 		white-space: nowrap;
 	}
 
-	.shutter-btn {
-		pointer-events: auto;
-		width: 74px;
-		height: 74px;
-		margin-bottom: 14px;
-		border-radius: var(--radius-pill);
-		border: 3px solid rgba(255, 255, 255, 0.8);
-		background: rgba(24, 24, 24, 0.24);
-		backdrop-filter: blur(8px);
-		-webkit-backdrop-filter: blur(8px);
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		transition: transform 100ms ease, border-color 140ms ease;
-	}
-
-	.shutter-core {
-		width: 62px;
-		height: 62px;
-		border-radius: var(--radius-pill);
-		background: #ffffff;
-		transition: transform 100ms ease, opacity 140ms ease;
-	}
-
-	.shutter-btn.is-fallback .shutter-core {
-		opacity: 0.92;
-	}
-
-	.shutter-btn:active .shutter-core {
-		transform: scale(0.91);
-	}
-
-	.shutter-btn:active {
-		transform: scale(0.97);
-	}
-
-	.shutter-btn:focus-visible,
 	.dock-side-action:focus-visible {
 		outline: 2px solid rgba(255, 255, 255, 0.92);
 		outline-offset: 4px;
@@ -208,9 +177,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.bottom-dock,
-		.dock-glass-circle,
-		.shutter-btn,
-		.shutter-core {
+		.dock-glass-circle {
 			transition: none;
 		}
 	}

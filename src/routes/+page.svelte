@@ -164,8 +164,9 @@
 
 	.camera-meal-pill {
 		position: fixed;
-		right: 16px;
-		bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+		top: calc(74px + env(safe-area-inset-top, 0px));
+		left: 50%;
+		transform: translateX(-50%);
 		z-index: 30;
 		padding: 8px 14px;
 		min-height: 36px;
@@ -178,10 +179,11 @@
 		backdrop-filter: var(--glass-blur);
 		-webkit-backdrop-filter: var(--glass-blur);
 		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+		white-space: nowrap;
 		cursor: pointer;
 	}
 
 	.camera-meal-pill:active {
-		transform: scale(0.97);
+		transform: translateX(-50%) scale(0.97);
 	}
 </style>
