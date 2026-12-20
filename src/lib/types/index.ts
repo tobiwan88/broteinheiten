@@ -88,6 +88,12 @@ export interface BarcodeResult {
   lookupMs: number;
 }
 
+export interface ParsedIngredients {
+  items: string[];
+  carbDrivers: string[];
+  lowCarbHints: string[];
+}
+
 export interface OcrNutritionResult {
   rawText: string;
   engine: 'tesseract-fast' | 'paddleocr-v5';
@@ -101,6 +107,8 @@ export interface OcrNutritionResult {
   confidence?: number;
   detectedLines: string[];
   warnings: string[];
+  ingredients?: ParsedIngredients;
+  matchedFoods?: FoodItem[];
   elapsedMs: number;
 }
 

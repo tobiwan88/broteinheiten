@@ -50,6 +50,22 @@
 	let barcode = $derived(result?.barcode);
 	let ocr = $derived(result?.ocr);
 
+	let matchedFoods = $derived(
+		result?.route === 'label' ? (ocr?.matchedFoods ?? []) : []
+	);
+	let matchedFoodRows = $derived(
+		matchedFoods.map((food: FoodItem) => ({ food, meta: estimateFoodUnits(food, unitMode) }))
+	);
+	let parsedIngredients = $derived(result?.route === 'label' ? ocr?.ingredients : undefined);
+	let carbDrivers = $derived(parsedIngredients?.carbDrivers ?? []);
+	let lowCarbHints = $derived(parsedIngredients?.lowCarbHints ?? []);
+	let ingredientPreview = $derived.by(() => {
+		const items = parsedIngredients?.items ?? [];
+		if (items.length === 0) return '';
+		return items.slice(0, 8).join(', ') + (items.length > 8 ? '…' : '');
+	});
+	let hasBarcodeError = $derived(result?.route === 'barcode' && Boolean(barcode?.error));
+
 	let isNutritionResult = $derived(
 		result !== null && (result.route === 'barcode' || result.route === 'label')
 	);
@@ -312,6 +328,58 @@
 			</div>
 		{/if}
 
+		{#if result?.route === 'label' && matchedFoodRows.length > 0}
+			<div class="ocr-matched">
+				<p class="ocr-section-label">Im Text erkannt</p>
+				<div class="candidate-list">
+					{#each matchedFoodRows as row (row.food.id)}
+						<button
+							type="button"
+							class="candidate-card"
+							onclick={() => onPickFood(row.food, 'manual')}
+						>
+							<FoodIcon category={row.food.category} size={20} slot={true} />
+							<div class="candidate-info">
+								<span class="candidate-name">{row.food.nameDe}</span>
+								<span class="candidate-meta tabular">
+									{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
+								</span>
+							</div>
+							<span class="candidate-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+						</button>
+					{/each}
+				</div>
+			</div>
+		{/if}
+
+		{#if result?.route === 'label' && (parsedIngredients?.items.length ?? 0) > 0}
+			<div class="ingredients-card">
+				<p class="ingredients-title">Zutatenliste erkannt</p>
+				{#if carbDrivers.length > 0}
+					<div class="ingredient-row">
+						<span class="ingredient-row-label">KH-Quellen:</span>
+						<div class="ingredient-pills">
+							{#each carbDrivers as driver, i (i)}
+								<span class="ingredient-pill">{driver}</span>
+							{/each}
+						</div>
+					</div>
+				{/if}
+				{#if lowCarbHints.length > 0}
+					<div class="ingredient-row">
+						<span class="ingredient-row-label">Hinweis:</span>
+						<div class="ingredient-pills">
+							{#each lowCarbHints as hint, i (i)}
+								<span class="ingredient-pill">{hint}</span>
+							{/each}
+						</div>
+					</div>
+				{/if}
+				<p class="ingredients-list">{ingredientPreview}</p>
+				<p class="ingredients-note">Aus Zutaten allein werden keine BE geschätzt.</p>
+			</div>
+		{/if}
+
 		<div class="edit-kh-card">
 			<label for="suggestions-kh-input" class="edit-kh-label">
 				Kohlenhydrate pro 100 {nutritionUnit} prüfen / anpassen
@@ -328,6 +396,18 @@
 				<span class="edit-kh-unit">g / 100 {nutritionUnit}</span>
 			</div>
 		</div>
+
+		{#if hasBarcodeError}
+			<div class="barcode-fallback">
+				{#if barcode?.error}
+					<p class="barcode-error">{barcode.error}</p>
+				{/if}
+				<button type="button" class="action-pill full-pill" onclick={() => onOpenBrowse('all')}>
+					<Search size={15} />
+					<span>Suche / BLS öffnen</span>
+				</button>
+			</div>
+		{/if}
 
 		{#if ocr?.rawText}
 			<div class="ocr-disclosure">
@@ -593,6 +673,91 @@
 	.ocr-warning-line {
 		font-size: 0.8rem;
 		line-height: 1.35;
+		color: var(--sheet-text-muted);
+	}
+
+	.ocr-matched {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.ocr-section-label {
+		font-size: 0.82rem;
+		font-weight: 600;
+		color: var(--sheet-text);
+	}
+
+	.ingredients-card {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px 14px;
+		border-radius: 14px;
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+	}
+
+	.ingredients-title {
+		font-size: 0.84rem;
+		font-weight: 600;
+		color: var(--sheet-text);
+	}
+
+	.ingredient-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 8px;
+	}
+
+	.ingredient-row-label {
+		font-size: 0.78rem;
+		font-weight: 500;
+		color: var(--sheet-text-muted);
+	}
+
+	.ingredient-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.ingredient-pill {
+		display: inline-flex;
+		align-items: center;
+		min-height: 26px;
+		padding: 2px 9px;
+		border-radius: var(--radius-pill);
+		background: rgba(255, 255, 255, 0.55);
+		border: 1px solid var(--sheet-hairline);
+		color: var(--sheet-text);
+		font-size: 0.78rem;
+		font-weight: 500;
+		line-height: 1.3;
+	}
+
+	.ingredients-list {
+		font-size: 0.84rem;
+		line-height: 1.45;
+		color: var(--sheet-text);
+	}
+
+	.ingredients-note {
+		font-size: 0.78rem;
+		line-height: 1.4;
+		color: var(--sheet-text-muted);
+	}
+
+	.barcode-fallback {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.barcode-error {
+		font-size: 0.82rem;
+		line-height: 1.4;
 		color: var(--sheet-text-muted);
 	}
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseNutritionText } from '../ml/nutritionParser.ts';
+import type { BlsEntry } from '../../types/index.ts';
+import { parseIngredientsSection, parseNutritionText } from '../ml/nutritionParser.ts';
+import { matchFoodsInOcrText } from '../ml/ocrTextMatcher.ts';
 
 describe('parseNutritionText', () => {
   it('parses a standard German nutrition table with serving column', () => {
@@ -386,5 +388,103 @@ describe('parseNutritionText', () => {
 
     const truncated2 = parseNutritionText('Weglowodany/Ugljeni hidrati 4');
     expect(truncated2.khPer100g).toBeUndefined();
+  });
+});
+
+describe('parseIngredientsSection', () => {
+  it('parses German ingredients lists, stops at allergen traces, and never invents carbs', () => {
+    const raw =
+      'Zutaten: Weizenmehl, Zucker, Palmfett, Haselnüsse (13%). Kann Spuren von Milch enthalten.';
+    const parsed = parseNutritionText(raw);
+    expect(parsed.khPer100g).toBeUndefined();
+    expect(parsed.ingredients).toBeDefined();
+    expect(parsed.ingredients?.items).toEqual([
+      'Weizenmehl',
+      'Zucker',
+      'Palmfett',
+      'Haselnüsse (13%)',
+    ]);
+    expect(parsed.ingredients?.carbDrivers).toEqual(['Weizenmehl', 'Zucker']);
+    expect(parsed.ingredients?.lowCarbHints).toEqual([]);
+    expect(parsed.ingredients?.items.some((item) => /spuren/i.test(item))).toBe(false);
+  });
+
+  it('parses Russian ingredients lists and stops before allergen / nutrition lines', () => {
+    const raw = `
+      Состав: мука пшеничная, сахар, масло сливочное, соль, крахмал.
+      Может содержать следы молока.
+      Пищевая ценность на 100 г: Белки 7 г
+    `;
+    const result = parseIngredientsSection(raw);
+    expect(result).toBeDefined();
+    expect(result?.items).toEqual([
+      'мука пшеничная',
+      'сахар',
+      'масло сливочное',
+      'соль',
+      'крахмал',
+    ]);
+    expect(result?.carbDrivers).toEqual(['Weizenmehl', 'Zucker', 'Stärke']);
+  });
+
+  it('detects sugar-free / sweetener hints without flagging negated sugar as a carb driver', () => {
+    const raw =
+      'Zutaten: Wasser, Süßungsmittel (Erythrit, Stevia), ohne Zuckerzusatz. Trocken lagern.';
+    const result = parseIngredientsSection(raw);
+    expect(result).toBeDefined();
+    expect(result?.items).toEqual([
+      'Wasser',
+      'Süßungsmittel (Erythrit, Stevia)',
+      'ohne Zuckerzusatz',
+    ]);
+    expect(result?.carbDrivers).toEqual([]);
+    expect(result?.lowCarbHints).toEqual(['ohne Zuckerzusatz', 'Süßungsmittel', 'Erythrit']);
+  });
+
+  it('handles missing colon before comma-separated ingredients and caps at 20 items', () => {
+    const list = parseIngredientsSection('Zutaten Haferflocken, Honig, Salz');
+    expect(list?.items).toEqual(['Haferflocken', 'Honig', 'Salz']);
+    expect(list?.carbDrivers).toEqual(['Hafer', 'Honig']);
+
+    const manyItems = Array.from({ length: 25 }, (_, idx) => `Zutat${idx + 1}`).join(', ');
+    expect(parseIngredientsSection(`Ingredients: ${manyItems}`)?.items).toHaveLength(20);
+  });
+});
+
+describe('matchFoodsInOcrText', () => {
+  const mockBls: BlsEntry[] = [
+    {
+      code: 'F104',
+      nameDe: 'Pomelo roh',
+      category: 'obst',
+      khPer100g: 7.4,
+      sugarPer100g: 6.8,
+    },
+    {
+      code: 'F201',
+      nameDe: 'Apfel roh',
+      category: 'obst',
+      khPer100g: 11.4,
+    },
+  ];
+
+  it('matches Pomelo from BLS 4.0 ahead of packaging boilerplate', () => {
+    const hits = matchFoodsInOcrText('Pomelo\nHerkunft: China\nKlasse I', mockBls);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0]?.nameDe).toBe('Pomelo roh');
+  });
+
+  it('matches curated catalog foods like Laugenbrezel', () => {
+    const hits = matchFoodsInOcrText('Laugenbrezel\nBäckerei Müller', mockBls);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0]?.nameDe).toBe('Laugenbrezel');
+  });
+
+  it('returns no matches for pure packaging boilerplate', () => {
+    const hits = matchFoodsInOcrText(
+      'Nährwerte pro 100g\nMindestens haltbar bis 12.2026',
+      mockBls
+    );
+    expect(hits).toEqual([]);
   });
 });

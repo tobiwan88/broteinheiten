@@ -19,6 +19,7 @@
 		frozenImageUrl?: string | null;
 		onAnalyzeFile: (file: File) => void;
 		onPickFood: (food: FoodItem, source: 'vision' | 'manual', confidence?: number) => void;
+		onLiveBarcode?: (barcode: string, format: string) => void;
 		onOpenDrinks: () => void;
 		onOpenSearch: () => void;
 		onOpenLab: () => void;
@@ -29,6 +30,7 @@
 		frozenImageUrl = null,
 		onAnalyzeFile,
 		onPickFood,
+		onLiveBarcode,
 		onOpenDrinks,
 		onOpenSearch,
 		onOpenLab,
@@ -47,12 +49,17 @@
 	let liveStatus = $state<string | null>(null);
 	let hasFirstFrame = $state(false);
 
+	const BARCODE_COOLDOWN_MS = 4000;
+
 	let cameraEpoch = 0;
 	let liveLoopEpoch = 0;
 	let liveTimer: ReturnType<typeof setTimeout> | null = null;
 	let liveInFlight = false;
 	let pendingTopFoodId: string | null = null;
 	let consecutiveNonFoodFrames = 0;
+	let liveTickCount = 0;
+	let lastLiveBarcode: string | null = null;
+	let lastLiveBarcodeAt = 0;
 
 	function stopLiveLoop() {
 		liveLoopEpoch += 1;
@@ -82,6 +89,9 @@
 		liveStatus = null;
 		pendingTopFoodId = null;
 		consecutiveNonFoodFrames = 0;
+		liveTickCount = 0;
+		lastLiveBarcode = null;
+		lastLiveBarcodeAt = 0;
 	}
 
 	function markCameraReady() {
@@ -149,6 +159,30 @@
 		const epoch = cameraEpoch;
 		liveInFlight = true;
 		try {
+			const shouldScanBarcode = onLiveBarcode !== undefined && liveTickCount % 2 === 0;
+			liveTickCount += 1;
+			if (shouldScanBarcode) {
+				try {
+					const { detectBarcodeFromVideo } = await import('#lib/core/ml/barcode.ts');
+					const hit = await detectBarcodeFromVideo(el);
+					if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed) return;
+					if (hit) {
+						const now = Date.now();
+						const isCooldown =
+							hit.rawValue === lastLiveBarcode && now - lastLiveBarcodeAt < BARCODE_COOLDOWN_MS;
+						if (!isCooldown) {
+							lastLiveBarcode = hit.rawValue;
+							lastLiveBarcodeAt = now;
+							stopLiveLoop();
+							onLiveBarcode(hit.rawValue, hit.format);
+							return;
+						}
+					}
+				} catch {
+					// Barcode detection failures must never break live vision
+				}
+			}
+
 			const res = await runLiveVisionFrame(el, options, (progress) => {
 				if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed || hasFirstFrame) {
 					return;

@@ -11,6 +11,76 @@ const SUPPORTED_FORMATS: BarcodeFormat[] = ['ean_13', 'ean_8', 'upc_a', 'upc_e']
 const MAX_SCAN_DIMENSION = 960;
 const PROXY_TIMEOUT_MS = 3500;
 const OFF_TIMEOUT_MS = 5000;
+const BARCODE_CACHE_KEY = 'broteinheiten.barcodes.v1';
+const BARCODE_CACHE_MAX_ENTRIES = 100;
+const BARCODE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface CachedBarcodeEntry {
+  result: BarcodeResult;
+  cachedAt: number;
+}
+
+type BarcodeCacheMap = Record<string, CachedBarcodeEntry>;
+
+function readBarcodeCache(): BarcodeCacheMap {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(BARCODE_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as BarcodeCacheMap;
+  } catch {
+    return {};
+  }
+}
+
+function writeBarcodeCache(cache: BarcodeCacheMap): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(BARCODE_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore quota/private mode storage errors
+  }
+}
+
+function getCachedBarcode(barcode: string, allowStale: boolean): BarcodeResult | null {
+  const cache = readBarcodeCache();
+  const entry = cache[barcode];
+  if (!entry || !entry.result || entry.result.source !== 'openfoodfacts') {
+    return null;
+  }
+  const ageMs = Date.now() - entry.cachedAt;
+  if (!allowStale && (!Number.isFinite(entry.cachedAt) || ageMs < 0 || ageMs >= BARCODE_CACHE_TTL_MS)) {
+    return null;
+  }
+  return entry.result;
+}
+
+function cacheBarcodeResult(result: BarcodeResult): void {
+  if (result.source !== 'openfoodfacts') return;
+  const key = result.barcode.trim();
+  if (!key) return;
+
+  const cache = readBarcodeCache();
+  cache[key] = {
+    result: { ...result, barcode: key },
+    cachedAt: Date.now(),
+  };
+
+  const entries = Object.entries(cache);
+  if (entries.length > BARCODE_CACHE_MAX_ENTRIES) {
+    entries.sort((a, b) => (b[1]?.cachedAt ?? 0) - (a[1]?.cachedAt ?? 0));
+    const trimmed: BarcodeCacheMap = {};
+    for (const [k, v] of entries.slice(0, BARCODE_CACHE_MAX_ENTRIES)) {
+      trimmed[k] = v;
+    }
+    writeBarcodeCache(trimmed);
+    return;
+  }
+
+  writeBarcodeCache(cache);
+}
 
 let zxingInitialized = false;
 let detectorInstance: BarcodeDetector | null = null;
@@ -109,32 +179,60 @@ async function lookupViaApi(
   }
 }
 
-async function lookupOpenFoodFacts(
+/**
+ * Fragt Produktdaten für einen Barcode über den Cache, den SvelteKit-Proxy oder
+ * direkt über die Open Food Facts API v2 ab.
+ */
+export async function lookupBarcode(
   barcode: string,
   format?: string
 ): Promise<BarcodeResult> {
   const startedAt = performance.now();
+  const normalizedBarcode = barcode.trim();
+  const offline = isBrowserOffline();
 
-  if (isBrowserOffline()) {
-    return makeOfflineResult(barcode, format, startedAt);
+  const cached = getCachedBarcode(normalizedBarcode, offline);
+  if (cached) {
+    return {
+      ...cached,
+      barcode: normalizedBarcode,
+      format: format ?? cached.format,
+      lookupMs: Math.round(performance.now() - startedAt),
+    };
+  }
+
+  if (offline) {
+    return makeOfflineResult(normalizedBarcode, format, startedAt);
   }
 
   // Prefer same-origin SvelteKit proxy (sets proper User-Agent + Edge-Caching)
-  const apiResult = await lookupViaApi(barcode, format, startedAt);
+  const apiResult = await lookupViaApi(normalizedBarcode, format, startedAt);
   if (apiResult) {
+    if (apiResult.source === 'openfoodfacts') {
+      cacheBarcodeResult(apiResult);
+    }
     return apiResult;
   }
 
   // Re-check online status after proxy failure to avoid a second doomed timeout
   if (isBrowserOffline()) {
-    return makeOfflineResult(barcode, format, startedAt);
+    const staleCached = getCachedBarcode(normalizedBarcode, true);
+    if (staleCached) {
+      return {
+        ...staleCached,
+        barcode: normalizedBarcode,
+        format: format ?? staleCached.format,
+        lookupMs: Math.round(performance.now() - startedAt),
+      };
+    }
+    return makeOfflineResult(normalizedBarcode, format, startedAt);
   }
 
   const { signal, cleanup } = createAbortWithTimeout(OFF_TIMEOUT_MS);
 
   try {
     // Note: Do NOT set User-Agent header in browser fetch (forbidden header in Fetch spec)
-    const response = await fetch(buildOffProductUrl(barcode), {
+    const response = await fetch(buildOffProductUrl(normalizedBarcode), {
       method: 'GET',
       signal,
       headers: {
@@ -144,7 +242,7 @@ async function lookupOpenFoodFacts(
 
     if (response.status === 404) {
       return {
-        barcode,
+        barcode: normalizedBarcode,
         format,
         source: 'not-found',
         lookupMs: Math.round(performance.now() - startedAt),
@@ -153,7 +251,7 @@ async function lookupOpenFoodFacts(
 
     if (!response.ok) {
       return {
-        barcode,
+        barcode: normalizedBarcode,
         format,
         source: 'error',
         error: `Open Food Facts HTTP ${response.status}`,
@@ -162,20 +260,33 @@ async function lookupOpenFoodFacts(
     }
 
     const data = (await response.json()) as OffApiResponse;
-    return {
-      ...normalizeOffProduct(barcode, data, format),
+    const normalized: BarcodeResult = {
+      ...normalizeOffProduct(normalizedBarcode, data, format),
       lookupMs: Math.round(performance.now() - startedAt),
     };
+    if (normalized.source === 'openfoodfacts') {
+      cacheBarcodeResult(normalized);
+    }
+    return normalized;
   } catch (err) {
     if (isBrowserOffline()) {
-      return makeOfflineResult(barcode, format, startedAt);
+      const staleCached = getCachedBarcode(normalizedBarcode, true);
+      if (staleCached) {
+        return {
+          ...staleCached,
+          barcode: normalizedBarcode,
+          format: format ?? staleCached.format,
+          lookupMs: Math.round(performance.now() - startedAt),
+        };
+      }
+      return makeOfflineResult(normalizedBarcode, format, startedAt);
     }
 
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const isOffline = !isAbort && err instanceof TypeError;
 
     return {
-      barcode,
+      barcode: normalizedBarcode,
       format,
       source: isOffline ? 'offline' : 'error',
       error: isAbort
@@ -191,8 +302,53 @@ async function lookupOpenFoodFacts(
 }
 
 /**
+ * Erkennt EAN/UPC-Barcodes direkt in einem Live-Video-Frame (self-hosted ZXing WASM).
+ * Gibt die temporäre Canvas immer im finally-Block frei (iOS Safari Speicherhygiene).
+ */
+export async function detectBarcodeFromVideo(
+  video: HTMLVideoElement
+): Promise<{ rawValue: string; format: string } | null> {
+  if (
+    typeof document === 'undefined' ||
+    !video ||
+    video.readyState < 2 ||
+    video.videoWidth <= 0 ||
+    video.videoHeight <= 0
+  ) {
+    return null;
+  }
+
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    const scale = Math.min(1, MAX_SCAN_DIMENSION / Math.max(video.videoWidth, video.videoHeight));
+    const drawWidth = Math.max(1, Math.round(video.videoWidth * scale));
+    const drawHeight = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas = document.createElement('canvas');
+    canvas.width = drawWidth;
+    canvas.height = drawHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(video, 0, 0, drawWidth, drawHeight);
+    const detector = ensureDetector();
+    const results = await detector.detect(canvas);
+    const first = results.find((item) => item.rawValue && item.rawValue.trim().length > 0);
+    if (!first) return null;
+
+    return {
+      rawValue: first.rawValue.trim(),
+      format: first.format,
+    };
+  } catch {
+    return null;
+  } finally {
+    releaseCanvas(canvas);
+  }
+}
+
+/**
  * Scannt ein Bild auf EAN/UPC-Barcodes (self-hosted ZXing WASM) und fragt bei Treffer
- * die Open Food Facts API v2 ab.
+ * die Open Food Facts API v2 (mit lokalem Offline-Cache) ab.
  */
 export async function scanBarcodeAndLookup(file: Blob): Promise<BarcodeResult | null> {
   let canvas: HTMLCanvasElement | null = null;
@@ -220,5 +376,5 @@ export async function scanBarcodeAndLookup(file: Blob): Promise<BarcodeResult | 
     return null;
   }
 
-  return lookupOpenFoodFacts(detectedBarcode.rawValue, detectedBarcode.format);
+  return lookupBarcode(detectedBarcode.rawValue, detectedBarcode.format);
 }

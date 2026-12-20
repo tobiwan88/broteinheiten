@@ -18,6 +18,7 @@
 	let labOpen = $state(false);
 	let toastMessage = $state<string | null>(null);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+	let liveBarcodeSeq = 0;
 
 	let hasActiveSheet = $derived(
 		sessionStore.step !== 'capture' || browseOpen || mealOpen || labOpen
@@ -41,13 +42,95 @@
 	}
 
 	function handleAnalyzeFile(file: File) {
+		liveBarcodeSeq += 1;
 		browseOpen = false;
 		mealOpen = false;
 		labOpen = false;
 		void sessionStore.analyzeFile(file);
 	}
 
+	async function handleLiveBarcode(code: string, format: string) {
+		const seq = ++liveBarcodeSeq;
+		const startedAt = performance.now();
+		browseOpen = false;
+		mealOpen = false;
+		labOpen = false;
+		sessionStore.selectedSubject = null;
+		sessionStore.error = null;
+		sessionStore.result = null;
+		sessionStore.analyzing = true;
+		sessionStore.progress = { stage: 'barcode', message: 'Suche Produktdaten…' };
+		sessionStore.step = 'suggestions';
+
+		try {
+			const { lookupBarcode } = await import('#lib/core/ml/barcode.ts');
+			const barcode = await lookupBarcode(code, format);
+			if (
+				seq !== liveBarcodeSeq ||
+				sessionStore.step !== 'suggestions' ||
+				!sessionStore.analyzing
+			) {
+				return;
+			}
+			const hasKh = barcode.khPer100g !== undefined;
+			const reason = hasKh
+				? `Barcode erkannt (${barcode.barcode}) – Daten aus Open Food Facts.`
+				: barcode.error
+					? barcode.error
+					: `Barcode erkannt (${barcode.barcode}) – keine Nährwertdaten gefunden.`;
+			sessionStore.result = {
+				route: 'barcode',
+				barcode,
+				precheck: {
+					recommendedRoute: 'barcode',
+					labelScore: 1,
+					isGrayZone: false,
+					reason,
+					signals: {
+						edgeDensity: 0,
+						meanSaturation: 0,
+						projectionPeriodicity: 0,
+						blobUniformity: 0,
+					},
+					barcodeDetected: barcode.barcode,
+					elapsedMs: barcode.lookupMs,
+				},
+				benchmark: {
+					id: `live-barcode-${Date.now()}`,
+					timestamp: new Date().toISOString(),
+					route: 'barcode',
+					requestedMode: settingsStore.analysisMode,
+					backend: settingsStore.backend,
+					preprocessMs: 0,
+					inferenceMs: barcode.lookupMs,
+					totalMs: Math.round(performance.now() - startedAt),
+					imageWidth: 0,
+					imageHeight: 0,
+					notes: `Live-Barcode ${barcode.barcode} (${barcode.source})`,
+				},
+			};
+			if (barcode.source === 'offline' || barcode.source === 'error') {
+				sessionStore.error = barcode.error ?? 'Barcode konnte nicht abgefragt werden.';
+			}
+		} catch (err) {
+			if (
+				seq !== liveBarcodeSeq ||
+				sessionStore.step !== 'suggestions' ||
+				!sessionStore.analyzing
+			) {
+				return;
+			}
+			sessionStore.error =
+				err instanceof Error ? err.message : 'Barcode konnte nicht abgefragt werden.';
+		} finally {
+			if (seq === liveBarcodeSeq) {
+				sessionStore.analyzing = false;
+			}
+		}
+	}
+
 	function handlePickFood(food: FoodItem, source: 'vision' | 'manual', confidence?: number) {
+		liveBarcodeSeq += 1;
 		browseOpen = false;
 		sessionStore.pickFood(food, source, confidence);
 	}
@@ -109,6 +192,7 @@
 		frozenImageUrl={sessionStore.imageUrl}
 		onAnalyzeFile={handleAnalyzeFile}
 		onPickFood={handlePickFood}
+		onLiveBarcode={handleLiveBarcode}
 		onOpenDrinks={() => openBrowse('getraenke')}
 		onOpenSearch={() => openBrowse('all')}
 		onOpenLab={() => (labOpen = true)}
@@ -119,7 +203,10 @@
 			onPickFood={handlePickFood}
 			onConfirmNutrition={handleConfirmNutrition}
 			onOpenBrowse={openBrowse}
-			onClose={() => sessionStore.reset()}
+			onClose={() => {
+				liveBarcodeSeq += 1;
+				sessionStore.reset();
+			}}
 		/>
 	{:else if sessionStore.step === 'confirm' && sessionStore.selectedSubject}
 		<ResultSheet

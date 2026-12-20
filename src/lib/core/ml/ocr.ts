@@ -1,7 +1,9 @@
 import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
-import type { OcrNutritionResult } from '../../types/index.ts';
+import type { BlsEntry, FoodItem, OcrNutritionResult } from '../../types/index.ts';
+import { loadBlsCatalog } from '../catalog/bls.ts';
 import { decodeImage, releaseCanvas, type DecodedImage } from './image.ts';
 import { parseNutritionText } from './nutritionParser.ts';
+import { matchFoodsInOcrText } from './ocrTextMatcher.ts';
 
 // Self-hosted Tesseract runtime + fast German/English/Russian language models (100% offline, no CDN)
 const TESSERACT_WORKER_PATH = '/tesseract/worker.min.js';
@@ -216,6 +218,20 @@ export function runOcr(
         }
       }
 
+      let matchedFoods: FoodItem[] | undefined;
+      if (chosenParsed.khPer100g === undefined && chosenRawText.trim().length >= 3) {
+        let blsEntries: BlsEntry[] = [];
+        try {
+          blsEntries = await loadBlsCatalog();
+        } catch {
+          blsEntries = [];
+        }
+        const hits = matchFoodsInOcrText(chosenRawText, blsEntries, 3);
+        if (hits.length > 0) {
+          matchedFoods = hits;
+        }
+      }
+
       return {
         rawText: chosenRawText,
         engine: 'tesseract-fast',
@@ -232,6 +248,8 @@ export function runOcr(
             : undefined,
         detectedLines: chosenParsed.detectedLines,
         warnings: chosenParsed.warnings,
+        ingredients: chosenParsed.ingredients,
+        ...(matchedFoods ? { matchedFoods } : {}),
         elapsedMs: Math.round(performance.now() - startedAt),
       };
     } finally {
