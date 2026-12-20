@@ -149,4 +149,51 @@ describe('parseNutritionText', () => {
     expect(result.isLiquid).toBe(true);
     expect(result.warnings.some((w) => w.includes('100 ml'))).toBe(true);
   });
+
+  it('handles noisy skewed OCR text (64,2q, 12.8 g, pro Portion 30 g)', () => {
+    const raw = `
+      Kohlenhydrate 64,2q
+      davon Zucker 12.8 g
+      pro Portion 30 g
+    `;
+    const result = parseNutritionText(raw);
+    expect(result.khPer100g).toBe(64.2);
+    expect(result.sugarPer100g).toBe(12.8);
+    expect(result.servingGrams).toBe(30);
+    // 30 g × 64,2 g/100 g = 19,26 g → 19,3 g
+    expect(result.khPerServing).toBe(19.3);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  it('warns plausibly when sugar exceeds carbs (davon Zucker > Kohlenhydrate)', () => {
+    const raw = `
+      Kohlenhydrate 12,0 g
+      davon Zucker 30,0 g
+    `;
+    const result = parseNutritionText(raw);
+    expect(result.khPer100g).toBe(12);
+    expect(result.sugarPer100g).toBe(30);
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.warnings.some((w) => w.includes('Zuckerwert'))).toBe(true);
+  });
+
+  it('detects 100 ml drinks as liquid (isLiquid)', () => {
+    const raw = `
+      Nährwerte pro 100 ml
+      Kohlenhydrate 10,6 g
+      davon Zucker 10,6 g
+    `;
+    const result = parseNutritionText(raw);
+    expect(result.isLiquid).toBe(true);
+    expect(result.khPer100g).toBe(10.6);
+    expect(result.warnings.some((w) => w.includes('100 ml'))).toBe(true);
+  });
+
+  it('returns no carbs for a pure ingredients list without a nutrition table', () => {
+    const result = parseNutritionText('Zutaten: Weizenmehl, Wasser, Hefe, Salz');
+    expect(result.khPer100g).toBeUndefined();
+    expect(result.sugarPer100g).toBeUndefined();
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.warnings.some((w) => w.includes('nicht sicher erkannt'))).toBe(true);
+  });
 });

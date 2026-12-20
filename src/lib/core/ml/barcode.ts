@@ -44,18 +44,38 @@ function makeOfflineResult(barcode: string, format: string | undefined, startedA
   };
 }
 
+function createAbortWithTimeout(timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const onOffline = () => controller.abort();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('offline', onOffline, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('offline', onOffline);
+      }
+    },
+  };
+}
+
 async function lookupViaApi(
   barcode: string,
   format: string | undefined,
   startedAt: number
 ): Promise<BarcodeResult | null> {
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+  const { signal, cleanup } = createAbortWithTimeout(PROXY_TIMEOUT_MS);
 
   try {
     const response = await fetch(`/api/barcode/${encodeURIComponent(barcode)}`, {
       method: 'GET',
-      signal: controller.signal,
+      signal,
       headers: { Accept: 'application/json' },
     });
 
@@ -85,7 +105,7 @@ async function lookupViaApi(
   } catch {
     return null;
   } finally {
-    globalThis.clearTimeout(timer);
+    cleanup();
   }
 }
 
@@ -110,14 +130,13 @@ async function lookupOpenFoodFacts(
     return makeOfflineResult(barcode, format, startedAt);
   }
 
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), OFF_TIMEOUT_MS);
+  const { signal, cleanup } = createAbortWithTimeout(OFF_TIMEOUT_MS);
 
   try {
     // Note: Do NOT set User-Agent header in browser fetch (forbidden header in Fetch spec)
     const response = await fetch(buildOffProductUrl(barcode), {
       method: 'GET',
-      signal: controller.signal,
+      signal,
       headers: {
         Accept: 'application/json',
       },
@@ -148,8 +167,12 @@ async function lookupOpenFoodFacts(
       lookupMs: Math.round(performance.now() - startedAt),
     };
   } catch (err) {
+    if (isBrowserOffline()) {
+      return makeOfflineResult(barcode, format, startedAt);
+    }
+
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    const isOffline = !isAbort && (isBrowserOffline() || err instanceof TypeError);
+    const isOffline = !isAbort && err instanceof TypeError;
 
     return {
       barcode,
@@ -163,7 +186,7 @@ async function lookupOpenFoodFacts(
       lookupMs: Math.round(performance.now() - startedAt),
     };
   } finally {
-    globalThis.clearTimeout(timer);
+    cleanup();
   }
 }
 

@@ -1,10 +1,12 @@
 <script lang="ts">
 	import Copy from 'lucide-svelte/icons/copy';
 	import Download from 'lucide-svelte/icons/download';
+	import { loadBlsCatalog } from '#lib/core/catalog/bls.ts';
 	import { FOOD_PACKS } from '#lib/core/catalog/foods.ts';
 	import { formatBytes } from '#lib/core/catalog/meta.ts';
 	import {
 		clearModelCache,
+		fetchModelWithCache,
 		getModelCacheStatus,
 		type CacheStatus,
 	} from '#lib/core/ml/cache.ts';
@@ -33,6 +35,10 @@
 
 	let { open, onClose }: Props = $props();
 
+	const VISION_MODEL_KEY = 'mobileclip2-s0-vision-fp32.onnx';
+	const VISION_MODEL_URL =
+		'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model.onnx';
+
 	let diag = $state<DeviceDiagnostics | null>(null);
 	let cache = $state<CacheStatus | null>(null);
 	let vitals = $state<WebVitalsSnapshot | null>(null);
@@ -41,6 +47,13 @@
 	let feedback = $state<string | null>(null);
 	let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 	let loadSeq = 0;
+
+	let preparingOffline = $state(false);
+	let offlineProgressText = $state<string | null>(null);
+	let offlineProgressRatio = $state<number>(0);
+	let offlineReady = $derived(
+		Boolean(cache?.cachedModels.some((entry) => entry.name === VISION_MODEL_KEY && entry.bytes > 0))
+	);
 
 	function showFeedback(text: string) {
 		feedback = text;
@@ -122,6 +135,50 @@
 	async function handleReleaseMemory() {
 		await releaseMlResources();
 		showFeedback('ML-Worker beendet & RAM freigegeben.');
+	}
+
+	async function handlePrepareOffline() {
+		if (preparingOffline) return;
+		preparingOffline = true;
+		offlineProgressRatio = 0.05;
+		offlineProgressText = 'Speicher sichern …';
+
+		try {
+			try {
+				await navigator.storage?.persist?.();
+			} catch {
+				// Persistence API unsupported or declined
+			}
+
+			offlineProgressRatio = 0.15;
+			offlineProgressText = 'BLS-Katalog laden …';
+			await loadBlsCatalog();
+
+			offlineProgressRatio = 0.25;
+			offlineProgressText = 'Vision-Modell laden …';
+			await fetchModelWithCache(VISION_MODEL_KEY, VISION_MODEL_URL, (loaded, total) => {
+				if (total && total > 0) {
+					offlineProgressRatio = 0.25 + 0.75 * Math.min(1, loaded / total);
+					offlineProgressText = `Vision-Modell (${formatBytes(loaded)} / ${formatBytes(total)})`;
+				} else {
+					offlineProgressText = `Vision-Modell (${formatBytes(loaded)})`;
+				}
+			});
+
+			const nextCache = await getModelCacheStatus();
+			cache = nextCache;
+			offlineProgressRatio = 1;
+			offlineProgressText = null;
+			showFeedback('Offline bereit.');
+		} catch (err) {
+			offlineProgressText = null;
+			offlineProgressRatio = 0;
+			showFeedback(
+				err instanceof Error ? err.message : 'Offline-Vorbereitung fehlgeschlagen.'
+			);
+		} finally {
+			preparingOffline = false;
+		}
 	}
 
 	function handleClearBenchmarks() {
@@ -305,6 +362,16 @@
 		<h3 class="section-heading">Gerät, Cache &amp; Speicher</h3>
 		<div class="diag-list">
 			<div class="diag-kv">
+				<span class="diag-kv-key">Offline-Status</span>
+				<span class={['diag-kv-val', offlineReady && 'status-ready']}>
+					{preparingOffline
+						? 'Wird vorbereitet …'
+						: offlineReady
+							? 'Offline bereit'
+							: 'Noch nicht geladen'}
+				</span>
+			</div>
+			<div class="diag-kv">
 				<span class="diag-kv-key">Modell-Cache</span>
 				<span class="diag-kv-val tabular">{formatCacheLabel(cache)}</span>
 			</div>
@@ -326,6 +393,31 @@
 					{diag ? `${formatBytes(diag.storageUsageBytes)} / ${formatBytes(diag.storageQuotaBytes)}` : 'Lade…'}
 				</span>
 			</div>
+		</div>
+		{#if preparingOffline && offlineProgressText}
+			<div class="offline-progress" role="status">
+				<span class="offline-progress-label tabular">{offlineProgressText}</span>
+				<div class="offline-progress-track">
+					<div
+						class="offline-progress-fill"
+						style:width={`${Math.round(Math.min(1, Math.max(0, offlineProgressRatio)) * 100)}%`}
+					></div>
+				</div>
+			</div>
+		{/if}
+		<div class="lab-actions">
+			<button
+				type="button"
+				class="lab-btn-primary btn-compact"
+				disabled={preparingOffline}
+				onclick={handlePrepareOffline}
+			>
+				{preparingOffline
+					? 'Lädt …'
+					: offlineReady
+						? 'Offline bereit'
+						: 'Offline bereitmachen'}
+			</button>
 		</div>
 		<div class="lab-actions">
 			<button type="button" class="lab-btn-secondary btn-compact" onclick={handleClearCache}>
@@ -594,6 +686,42 @@
 		font-weight: 600;
 		color: var(--sheet-text);
 		text-align: right;
+	}
+
+	.status-ready {
+		color: var(--accent);
+	}
+
+	.offline-progress {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.offline-progress-label {
+		font-size: 0.79rem;
+		font-weight: 600;
+		color: var(--sheet-text-muted);
+	}
+
+	.offline-progress-track {
+		height: 6px;
+		border-radius: 999px;
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+		overflow: hidden;
+	}
+
+	.offline-progress-fill {
+		height: 100%;
+		border-radius: 999px;
+		background: var(--accent);
+		transition: width 160ms ease-out;
+	}
+
+	.lab-btn-primary:disabled {
+		opacity: 0.65;
+		cursor: default;
 	}
 
 	.lab-actions,

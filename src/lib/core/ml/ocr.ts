@@ -1,9 +1,13 @@
-import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
 import type { OcrNutritionResult } from '../../types/index.ts';
 import { drawScaledToCanvas, releaseCanvas } from './image.ts';
 import { parseNutritionText } from './nutritionParser.ts';
 
-// Verified HTTP 200 (deu ~854 KB, eng ~1.98 MB, rus ~1.55 MB)
+// Self-hosted Tesseract runtime + fast German/English language models (no CDN for default OCR)
+const TESSERACT_WORKER_PATH = '/tesseract/worker.min.js';
+const TESSERACT_CORE_PATH = '/tesseract';
+const TESSDATA_LOCAL_PATH = '/tessdata';
+// Verified HTTP 200 (rus ~1.55 MB, only fetched when Cyrillic toggle is enabled)
 const TESSDATA_FAST_URL = 'https://tessdata.projectnaptha.com/4.0.0_fast';
 const MAX_OCR_DIMENSION = 1280;
 
@@ -44,8 +48,11 @@ async function getOcrWorker(includeRussian = false): Promise<TesseractWorker> {
 
   if (!ocrWorkerPromise) {
     ocrWorkerLangKey = langKey;
-    ocrWorkerPromise = createWorker(langs, undefined, {
-      langPath: TESSDATA_FAST_URL,
+    ocrWorkerPromise = createWorker(langs, OEM.LSTM_ONLY, {
+      workerPath: TESSERACT_WORKER_PATH,
+      corePath: TESSERACT_CORE_PATH,
+      langPath: includeRussian ? TESSDATA_FAST_URL : TESSDATA_LOCAL_PATH,
+      workerBlobURL: false,
       gzip: true,
       logger: (msg) => {
         if (typeof msg.progress === 'number' && Number.isFinite(msg.progress)) {

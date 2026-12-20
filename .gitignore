@@ -8,6 +8,8 @@ dev-dist/
 *.local
 static/ort/
 static/wasm/
+static/tesseract/
+static/tessdata/
 playwright-report/
 test-results/
 blob-report/

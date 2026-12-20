@@ -18,7 +18,7 @@ interface OfflineGuard {
 	restore: () => Promise<void>;
 }
 
-const LOCAL_ASSET_PREFIXES = ['/ort/', '/wasm/', '/models/', '/data/'];
+const LOCAL_ASSET_PREFIXES = ['/ort/', '/wasm/', '/models/', '/data/', '/tesseract/', '/tessdata/'];
 
 function isLocalHttpUrl(rawUrl: string): boolean {
 	try {
@@ -35,6 +35,9 @@ function isLocalHttpUrl(rawUrl: string): boolean {
 	}
 }
 
+const errorMap = new WeakMap<Page, ErrorCollectors>();
+const offlineMap = new WeakMap<Page, OfflineGuard>();
+
 function attachGlobalGuards(page: Page): ErrorCollectors {
 	const collectors: ErrorCollectors = {
 		pageErrors: [],
@@ -47,10 +50,12 @@ function attachGlobalGuards(page: Page): ErrorCollectors {
 
 	page.on('requestfailed', (req) => {
 		const failureText = req.failure()?.errorText ?? '';
+		const isOfflineNow = offlineMap.has(page);
 		if (
 			failureText.includes('ERR_ABORTED') ||
 			failureText.includes('ERR_INTERNET_DISCONNECTED') ||
-			failureText.toLowerCase().includes('cancelled')
+			failureText.toLowerCase().includes('cancelled') ||
+			(isOfflineNow && failureText.includes('ERR_FAILED'))
 		) {
 			return;
 		}
@@ -93,16 +98,20 @@ async function goStrictlyOffline(page: Page, context: BrowserContext): Promise<O
 		await route.abort('internetdisconnected');
 	};
 
-	await page.route('**/*', handler);
-	await context.setOffline(true);
-
-	return {
+	const guard: OfflineGuard = {
 		blockedExternalUrls,
 		restore: async () => {
+			offlineMap.delete(page);
 			await context.setOffline(false);
 			await page.unroute('**/*', handler);
 		},
 	};
+
+	await page.route('**/*', handler);
+	offlineMap.set(page, guard);
+	await context.setOffline(true);
+
+	return guard;
 }
 
 function parseDeNumber(text: string): number {
@@ -116,9 +125,6 @@ function round1(value: number): number {
 async function uploadFixture(page: Page, filePath: string): Promise<void> {
 	await page.locator(FILE_INPUT_SELECTOR).first().setInputFiles(filePath);
 }
-
-const errorMap = new WeakMap<Page, ErrorCollectors>();
-const offlineMap = new WeakMap<Page, OfflineGuard>();
 
 test.beforeEach(async ({ page }) => {
 	errorMap.set(page, attachGlobalGuards(page));
@@ -154,7 +160,7 @@ test.afterEach(async ({ page }, testInfo) => {
 	).toEqual([]);
 });
 
-test('1. Offline Food-Vision nach Warmup: Banane, Brezel, Praline (+ Kaki)', async ({
+test('1. Offline Food-Vision nach Warmup: Banane, Brezel, Praline (+ Kaki, Zitrone)', async ({
 	page,
 	context,
 }) => {
@@ -263,6 +269,32 @@ test('1. Offline Food-Vision nach Warmup: Banane, Brezel, Praline (+ Kaki)', asy
 		await expect(page.locator('.hero-be-sub')).toContainText('28,8 g Kohlenhydrate');
 	}
 
+	// 7. Optional Offline: Zitrone (Low-Carb, ~0,2 BE bei Mittel-Portion)
+	const lemonPath = path.join(OFFLINE_FIXTURES_DIR, 'lemon.jpg');
+	if (existsSync(lemonPath)) {
+		await uploadFixture(page, lemonPath);
+		await expect(page.getByRole('heading', { name: 'Was ist das?' })).toBeVisible({
+			timeout: 60_000,
+		});
+		const lemonCards = page.locator('.candidate-card');
+		await expect(lemonCards).toHaveCount(3);
+		const lemonTop3 = (await lemonCards.locator('.candidate-name').allTextContents()).map(
+			(s) => s.trim()
+		);
+		expect(lemonTop3, `Offline Top-3 für lemon.jpg: ${lemonTop3.join(', ')}`).toContain(
+			'Zitrone'
+		);
+		for (let i = 0; i < 3; i++) {
+			await expect(lemonCards.nth(i)).not.toContainText('%');
+		}
+
+		await lemonCards.filter({ hasText: 'Zitrone' }).first().click();
+		await expect(page.locator('.hero-be-unit')).toHaveText('BE');
+		// Mittel: 85 g × 3,2 g KH/100 g = 2,7 g KH → 0,2 BE (Low-Carb)
+		await expect(page.locator('.hero-be-value')).toHaveText('0,2');
+		await expect(page.locator('.hero-be-sub')).toContainText('2,7 g Kohlenhydrate');
+	}
+
 	// Bestätigen aus dem letzten ResultSheet → Mahlzeit-Pill erscheint offline
 	const lastBeText = (await page.locator('.hero-be-value').textContent())?.trim() ?? '';
 	await page.getByRole('button', { name: new RegExp(`Bestätigen · ${lastBeText} BE`) }).click();
@@ -350,6 +382,50 @@ test('2. Offline Etiketten & Inhaltsangaben (OCR)', async ({ page, context }) =>
 			await expect(page.getByRole('button', { name: /Portion & BE wählen/ })).toBeDisabled();
 		}
 	}
+
+	// 6. Optional Offline: ~5° gedrehtes, kontrastärmeres Etikett (64,2 g KH)
+	// Akzeptanz (OFFLINE-TEST-PLAN): sauber erkanntes 64,2 ODER klare Warnung /
+	// „Tabelle nicht eindeutig" mit leerem KH-Feld — niemals ein falscher Fantasie-KH-Wert!
+	const tiltedPath = path.join(OFFLINE_FIXTURES_DIR, 'label-de-tilted.png');
+	if (existsSync(tiltedPath)) {
+		await uploadFixture(page, tiltedPath);
+		await expect(
+			page.getByRole('heading', { name: /Tabelle nicht eindeutig|Nährwerte erkannt/ })
+		).toBeVisible({ timeout: 60_000 });
+
+		const tiltedHeadingText =
+			(
+				await page
+					.getByRole('heading', { name: /Tabelle nicht eindeutig|Nährwerte erkannt/ })
+					.textContent()
+			)?.trim() ?? '';
+		const tiltedKhValue = (await page.locator('#suggestions-kh-input').inputValue()).trim();
+		const tiltedWarnings = (
+			await page.locator('.ocr-warning-line').allTextContents()
+		)
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.join(' ');
+
+		const parsedTiltedKh = Number(tiltedKhValue.replace(',', '.'));
+		const recognizedApprox64_2 =
+			tiltedKhValue.length > 0 &&
+			Number.isFinite(parsedTiltedKh) &&
+			Math.abs(parsedTiltedKh - 64.2) <= 0.5;
+		const clearWarning =
+			tiltedHeadingText === 'Tabelle nicht eindeutig' || tiltedWarnings.length > 0;
+
+		expect(
+			recognizedApprox64_2 || (clearWarning && tiltedKhValue === ''),
+			`Gedrehtes Etikett muss ~64,2 (±0,5 g) erkennen ODER klar warnen/leer bleiben (Heading="${tiltedHeadingText}", KH="${tiltedKhValue}", Warnungen="${tiltedWarnings}")`
+		).toBe(true);
+
+		if (recognizedApprox64_2) {
+			await expect(page.locator('.stat-tile.highlight')).toContainText(/6[34][.,]\d/);
+		} else {
+			await expect(page.locator('#suggestions-kh-input')).toHaveValue('');
+		}
+	}
 });
 
 test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel)', async ({
@@ -433,4 +509,48 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 
 	await mealDialog.getByRole('button', { name: 'Leeren' }).click();
 	await expect(mealDialog).toContainText('Noch nichts hinzugefügt.');
+});
+
+test('4. Offline Nicht-Essen / „Zeug“ (nonfood-mug.jpg & nonfood-desk-mug.png)', async ({
+	page,
+	context,
+}) => {
+	test.setTimeout(240_000);
+
+	// 1. Online-Warmup: MobileCLIP2-S0 einmal über apple.jpg laden (wie Test 1)
+	await uploadFixture(page, path.join(FIXTURES_DIR, 'apple.jpg'));
+	await expect(page.getByRole('heading', { name: 'Was ist das?' })).toBeVisible({
+		timeout: 150_000,
+	});
+
+	// 2. Strikten Offline-Modus aktivieren
+	const offline = await goStrictlyOffline(page, context);
+	offlineMap.set(page, offline);
+
+	// 3. Offline: beide Nicht-Essen-Bilder prüfen — kein Crash, keine %-Zahlen,
+	//    kein auto-bestätigter BE, Sheet per Escape sauber zurück in den Kamerasucher
+	for (const fixtureName of ['nonfood-mug.jpg', 'nonfood-desk-mug.png'] as const) {
+		await uploadFixture(page, path.join(OFFLINE_FIXTURES_DIR, fixtureName));
+		await expect(
+			page.getByRole('heading', { name: /Was ist das\?|Nicht erkannt|Vorschläge/ })
+		).toBeVisible({ timeout: 60_000 });
+
+		const sheet = page.locator('.bs-docked');
+		await expect(sheet).toBeVisible();
+		await expect(sheet).not.toContainText('%');
+		// Kein Auto-BE: ResultSheet darf ohne Nutzer-Tap nicht geöffnet sein
+		await expect(page.locator('.hero-be-value')).toHaveCount(0);
+		expect(
+			errorMap.get(page)?.pageErrors ?? [],
+			`pageerror(s) nach ${fixtureName}: ${errorMap.get(page)?.pageErrors.join(' | ') ?? ''}`
+		).toEqual([]);
+
+		await page.keyboard.press('Escape');
+		await expect(page.locator('.bs-docked')).toHaveCount(0);
+		await expect(page.locator('.camera-stage')).toBeVisible();
+		expect(
+			errorMap.get(page)?.pageErrors ?? [],
+			`pageerror(s) nach Escape (${fixtureName}): ${errorMap.get(page)?.pageErrors.join(' | ') ?? ''}`
+		).toEqual([]);
+	}
 });

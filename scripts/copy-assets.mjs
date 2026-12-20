@@ -73,3 +73,82 @@ if (foundZxing) {
 } else {
   console.warn('[copy-assets] zxing_reader.wasm not found in node_modules/zxing-wasm');
 }
+
+// 4. Copy self-hosted Tesseract.js worker & LSTM WASM-JS cores into static/tesseract/
+// Note: tesseract-core-*-lstm.wasm.js files embed their WASM binary directly as base64.
+const tesseractDestDir = path.join(rootDir, 'static', 'tesseract');
+const tesseractWorkerSrc = path.join(rootDir, 'node_modules', 'tesseract.js', 'dist', 'worker.min.js');
+const tesseractCoreSrcDir = path.join(rootDir, 'node_modules', 'tesseract.js-core');
+const TESSERACT_CORE_WHITELIST = [
+  'tesseract-core-lstm.wasm.js',
+  'tesseract-core-simd-lstm.wasm.js',
+  'tesseract-core-relaxedsimd-lstm.wasm.js',
+];
+
+ensureDir(tesseractDestDir);
+for (const existing of fs.readdirSync(tesseractDestDir)) {
+  fs.rmSync(path.join(tesseractDestDir, existing), { force: true, recursive: true });
+}
+
+let tesseractCopied = 0;
+if (copyFileIfExists(tesseractWorkerSrc, path.join(tesseractDestDir, 'worker.min.js'))) {
+  tesseractCopied += 1;
+} else {
+  console.warn('[copy-assets] Missing node_modules/tesseract.js/dist/worker.min.js');
+}
+
+if (fs.existsSync(tesseractCoreSrcDir)) {
+  for (const name of TESSERACT_CORE_WHITELIST) {
+    const src = path.join(tesseractCoreSrcDir, name);
+    if (copyFileIfExists(src, path.join(tesseractDestDir, name))) {
+      tesseractCopied += 1;
+    } else {
+      console.warn(`[copy-assets] Missing expected tesseract.js-core file: ${name}`);
+    }
+  }
+} else {
+  console.warn('[copy-assets] node_modules/tesseract.js-core not found yet');
+}
+console.log(`[copy-assets] Copied ${tesseractCopied} tesseract files -> static/tesseract/`);
+
+// 5. Download deu + eng fast tessdata into static/tessdata/ (only if not already present)
+const TESSDATA_BASE_URL = 'https://tessdata.projectnaptha.com/4.0.0_fast';
+const TESSDATA_FILES = ['deu.traineddata.gz', 'eng.traineddata.gz'];
+const tessdataDestDir = path.join(rootDir, 'static', 'tessdata');
+ensureDir(tessdataDestDir);
+
+async function downloadFileIfMissing(url, dest) {
+  if (fs.existsSync(dest) && fs.statSync(dest).size > 0) {
+    const sizeKb = (fs.statSync(dest).size / 1024).toFixed(1);
+    console.log(`[copy-assets] Keeping cached ${path.relative(rootDir, dest)} (${sizeKb} KB)`);
+    return;
+  }
+
+  const tmpDest = `${dest}.tmp`;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.byteLength === 0) {
+      throw new Error('Empty response body');
+    }
+    fs.writeFileSync(tmpDest, buffer);
+    fs.renameSync(tmpDest, dest);
+    const sizeKb = (buffer.byteLength / 1024).toFixed(1);
+    console.log(`[copy-assets] Downloaded ${url} -> ${path.relative(rootDir, dest)} (${sizeKb} KB)`);
+  } catch (err) {
+    fs.rmSync(tmpDest, { force: true });
+    console.warn(
+      `[copy-assets] Could not download ${url} (${err instanceof Error ? err.message : String(err)})`
+    );
+  }
+}
+
+for (const filename of TESSDATA_FILES) {
+  await downloadFileIfMissing(
+    `${TESSDATA_BASE_URL}/${filename}`,
+    path.join(tessdataDestDir, filename)
+  );
+}
