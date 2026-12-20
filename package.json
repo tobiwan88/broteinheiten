@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "test": "vitest run src",
     "test:e2e": "playwright test",
+    "test:e2e:offline": "playwright test e2e/offline.spec.ts",
     "copy-assets": "node scripts/copy-assets.mjs",
     "build:embeddings": "node scripts/build-embeddings.mjs",
     "import:bls4": "node scripts/import-bls4.mjs",

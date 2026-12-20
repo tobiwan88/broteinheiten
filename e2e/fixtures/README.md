@@ -27,3 +27,35 @@ To regenerate the nutrition label PNGs:
 ```bash
 node e2e/scripts/generate-label-fixtures.mjs
 ```
+
+## Offline Test Fixtures (`e2e/fixtures/offline/`)
+
+Additional real CC/Public-Domain photos and synthetic edge-case fixtures used for strict offline E2E testing.
+
+### Food & Non-Food Photos (Wikimedia Commons)
+
+| File | Dimensions | Source | Author | License |
+| --- | --- | --- | --- | --- |
+| `offline/kaki.jpg` | 500×375 | [File:A Persimmon Fruit (1).JPG](https://commons.wikimedia.org/wiki/File:A_Persimmon_Fruit_(1).JPG) | Haydnaston at English Wikipedia | Public domain |
+| `offline/lemon.jpg` | 500×353 | [File:Lemon.jpg](https://commons.wikimedia.org/wiki/File:Lemon.jpg) | André Karwath aka Aka | CC BY-SA 2.5 |
+| `offline/nonfood-mug.jpg` | 500×333 | [File:1982 Mug Masahiro-Mori.jpg](https://commons.wikimedia.org/wiki/File:1982_Mug_Masahiro-Mori.jpg) | 森正洋デザイン研究所 (Mori Masahiro Design Studio, LLC.) | CC BY 3.0 |
+
+*(Note: `File:A_Persimmon_Fruit_(1).JPG` was used instead of `File:Fuyu_persimmon.jpg` because the latter is a botanical illustration rather than a photograph.)*
+
+### Synthetic Offline Labels & Non-Food Fixture
+
+Generated locally via `node e2e/scripts/generate-offline-fixtures.mjs` (Playwright HTML/CSS/SVG screenshot at 2× DPR).
+
+| File | Dimensions | Type / Language | Key Content |
+| --- | --- | --- | --- |
+| `offline/label-de-drink-ml.png` | 1320×1302 | German (`de`, beverage) | `Nährwerte pro 100 ml`, `Kohlenhydrate 10,6 g`, `davon Zucker 10,6 g`, ingredients list |
+| `offline/label-de-tilted.png` | 1600×1352 | German (`de`, ~5° tilted, matte) | `Kohlenhydrate 64,2 g`, `davon Zucker 12,8 g`, `pro Portion 30 g`, ingredients list |
+| `offline/label-de-ingredients-only.png` | 1320×724 | German (`de`, no table) | Pure ingredients list (`Weizenmehl, Wasser, Rapsöl, ...`) — verifies no guessed carbs |
+| `offline/label-ru-sefir.png` | 1360×1144 | Russian (`ru`) | `Пищевая ценность на 100 г`, `Углеводы 79,0 г`, `в т.ч. сахара 68,0 г`, `Пищевые волокна 1,5 г` |
+| `offline/nonfood-desk-mug.png` | 1280×960 | Non-food scene | Minimalist desk flatlay (blank notebook, pen, empty mug, keyboard) |
+
+To regenerate the offline synthetic fixtures:
+
+```bash
+node e2e/scripts/generate-offline-fixtures.mjs
+```
