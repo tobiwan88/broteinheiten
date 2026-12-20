@@ -4,9 +4,12 @@ import {
   type BarcodeFormat,
 } from 'barcode-detector/ponyfill';
 import type { BarcodeResult } from '../../types/index.ts';
+import { drawScaledToCanvas, releaseCanvas } from './image.ts';
+import { buildOffProductUrl, normalizeOffProduct, type OffApiResponse } from './off.ts';
 
 const SUPPORTED_FORMATS: BarcodeFormat[] = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
 const MAX_SCAN_DIMENSION = 960;
+const PROXY_TIMEOUT_MS = 3500;
 const OFF_TIMEOUT_MS = 5000;
 
 let zxingInitialized = false;
@@ -27,92 +30,18 @@ function ensureDetector(): BarcodeDetector {
   return detectorInstance;
 }
 
-async function drawScaledToCanvas(
-  file: Blob,
-  maxDim: number
-): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
-    throw new Error('2D Canvas-Kontext nicht verfügbar.');
-  }
-
-  try {
-    if (typeof createImageBitmap === 'function') {
-      const bitmap = await createImageBitmap(file);
-      try {
-        const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-        const w = Math.max(1, Math.round(bitmap.width * scale));
-        const h = Math.max(1, Math.round(bitmap.height * scale));
-        canvas.width = w;
-        canvas.height = h;
-        ctx.drawImage(bitmap, 0, 0, w, h);
-        return { canvas, width: bitmap.width, height: bitmap.height };
-      } finally {
-        bitmap.close();
-      }
-    }
-
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Bild konnte nicht geladen werden.'));
-        el.src = url;
-      });
-      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.max(1, Math.round(img.naturalWidth * scale));
-      const h = Math.max(1, Math.round(img.naturalHeight * scale));
-      canvas.width = w;
-      canvas.height = h;
-      ctx.drawImage(img, 0, 0, w, h);
-      return { canvas, width: img.naturalWidth, height: img.naturalHeight };
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  } catch (err) {
-    canvas.width = 0;
-    canvas.height = 0;
-    throw err;
-  }
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
-interface OffApiResponse {
-  status?: number;
-  product?: {
-    product_name?: string;
-    brands?: string;
-    serving_size?: string;
-    serving_quantity?: number | string;
-    image_front_small_url?: string;
-    nutriments?: {
-      carbohydrates_100g?: number | string;
-      sugars_100g?: number | string;
-      carbohydrates_serving?: number | string;
-    };
+function makeOfflineResult(barcode: string, format: string | undefined, startedAt: number): BarcodeResult {
+  return {
+    barcode,
+    format,
+    source: 'offline',
+    error: 'Keine Internetverbindung für Open Food Facts Abfrage.',
+    lookupMs: Math.round(performance.now() - startedAt),
   };
-}
-
-function toFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value * 10) / 10;
-  if (typeof value === 'string') {
-    const parsed = Number.parseFloat(value.replace(',', '.'));
-    if (Number.isFinite(parsed)) return Math.round(parsed * 10) / 10;
-  }
-  return undefined;
-}
-
-function parseServingGrams(servingSize?: string, servingQuantity?: unknown): number | undefined {
-  const fromQty = toFiniteNumber(servingQuantity);
-  if (fromQty !== undefined && fromQty > 0) return fromQty;
-  if (!servingSize) return undefined;
-  const match = servingSize.match(/([0-9]+(?:[.,][0-9]+)?)\s*(?:g|ml)\b/i);
-  if (!match?.[1]) return undefined;
-  const parsed = Number.parseFloat(match[1].replace(',', '.'));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 10) / 10 : undefined;
 }
 
 async function lookupViaApi(
@@ -121,7 +50,7 @@ async function lookupViaApi(
   startedAt: number
 ): Promise<BarcodeResult | null> {
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), OFF_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
 
   try {
     const response = await fetch(`/api/barcode/${encodeURIComponent(barcode)}`, {
@@ -166,14 +95,8 @@ async function lookupOpenFoodFacts(
 ): Promise<BarcodeResult> {
   const startedAt = performance.now();
 
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return {
-      barcode,
-      format,
-      source: 'offline',
-      error: 'Keine Internetverbindung für Open Food Facts Abfrage.',
-      lookupMs: Math.round(performance.now() - startedAt),
-    };
+  if (isBrowserOffline()) {
+    return makeOfflineResult(barcode, format, startedAt);
   }
 
   // Prefer same-origin SvelteKit proxy (sets proper User-Agent + Edge-Caching)
@@ -182,16 +105,17 @@ async function lookupOpenFoodFacts(
     return apiResult;
   }
 
+  // Re-check online status after proxy failure to avoid a second doomed timeout
+  if (isBrowserOffline()) {
+    return makeOfflineResult(barcode, format, startedAt);
+  }
+
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), OFF_TIMEOUT_MS);
 
   try {
-    const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
-      barcode
-    )}.json?fields=product_name,brands,serving_size,serving_quantity,nutriments,image_front_small_url`;
-
     // Note: Do NOT set User-Agent header in browser fetch (forbidden header in Fetch spec)
-    const response = await fetch(url, {
+    const response = await fetch(buildOffProductUrl(barcode), {
       method: 'GET',
       signal: controller.signal,
       headers: {
@@ -219,52 +143,20 @@ async function lookupOpenFoodFacts(
     }
 
     const data = (await response.json()) as OffApiResponse;
-    if (data.status !== 1 || !data.product) {
-      return {
-        barcode,
-        format,
-        source: 'not-found',
-        lookupMs: Math.round(performance.now() - startedAt),
-      };
-    }
-
-    const product = data.product;
-    const nutriments = product.nutriments;
-    const khPer100g = toFiniteNumber(nutriments?.carbohydrates_100g);
-    const sugarPer100g = toFiniteNumber(nutriments?.sugars_100g);
-    const servingGrams = parseServingGrams(product.serving_size, product.serving_quantity);
-    let khPerServing = toFiniteNumber(nutriments?.carbohydrates_serving);
-    if (khPerServing === undefined && khPer100g !== undefined && servingGrams !== undefined) {
-      khPerServing = Math.round(((khPer100g * servingGrams) / 100) * 10) / 10;
-    }
-
     return {
-      barcode,
-      format,
-      source: 'openfoodfacts',
-      productName: product.product_name?.trim() || undefined,
-      brands: product.brands?.trim() || undefined,
-      imageUrl: product.image_front_small_url || undefined,
-      servingSizeText: product.serving_size?.trim() || undefined,
-      servingGrams,
-      khPer100g,
-      sugarPer100g,
-      khPerServing,
+      ...normalizeOffProduct(barcode, data, format),
       lookupMs: Math.round(performance.now() - startedAt),
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    const isOffline =
-      !isAbort &&
-      ((typeof navigator !== 'undefined' && navigator.onLine === false) ||
-        err instanceof TypeError);
+    const isOffline = !isAbort && (isBrowserOffline() || err instanceof TypeError);
 
     return {
       barcode,
       format,
       source: isOffline ? 'offline' : 'error',
       error: isAbort
-        ? 'Zeitüberschreitung bei Open Food Facts (5 s).'
+        ? `Zeitüberschreitung bei Open Food Facts (${Math.round(OFF_TIMEOUT_MS / 1000)} s).`
         : err instanceof Error
           ? err.message
           : 'Unbekannter Fehler bei der Barcode-Abfrage.',
@@ -298,11 +190,7 @@ export async function scanBarcodeAndLookup(file: Blob): Promise<BarcodeResult | 
   } catch {
     return null;
   } finally {
-    if (canvas) {
-      // Release backing store immediately on iOS WebKit
-      canvas.width = 0;
-      canvas.height = 0;
-    }
+    releaseCanvas(canvas);
   }
 
   if (!detectedBarcode) {

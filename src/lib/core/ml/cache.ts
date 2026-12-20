@@ -1,6 +1,7 @@
 const OPFS_DIR_NAME = 'broteinheiten-models';
 const CACHE_API_NAME = 'broteinheiten-models-v1';
 const CACHE_URL_PREFIX = 'https://broteinheiten.local/models/';
+const FETCH_TIMEOUT_MS = 30_000;
 
 export interface CacheStatus {
   backend: 'opfs' | 'cache-api' | 'none';
@@ -137,7 +138,7 @@ async function writeBufferToCacheApi(key: string, data: Uint8Array<ArrayBuffer>)
   if (!hasCacheApi()) return false;
   try {
     const cache = await caches.open(CACHE_API_NAME);
-    const response = new Response(data.slice().buffer, {
+    const response = new Response(data, {
       status: 200,
       headers: {
         'Content-Type': 'application/octet-stream',
@@ -183,72 +184,85 @@ export async function fetchModelWithCache(
   }
 
   const startedAt = performance.now();
-  const response = await fetch(url, { mode: 'cors' });
-  if (!response.ok) {
-    throw new Error(`Modell-Download fehlgeschlagen (HTTP ${response.status}) für ${key}`);
-  }
-
-  const contentLengthHeader = response.headers.get('content-length');
-  const parsedTotal = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
-  const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : undefined;
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   let merged: Uint8Array<ArrayBuffer>;
-
-  if (response.body) {
-    const reader = response.body.getReader();
-    let loaded = 0;
-
-    try {
-      if (totalBytes !== undefined) {
-        // Pre-allocate once to avoid duplicating large model buffers in RAM on iOS
-        const prealloc = new Uint8Array(new ArrayBuffer(totalBytes));
-        let overflow: Uint8Array[] | null = null;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-
-          if (!overflow && loaded + value.byteLength <= prealloc.byteLength) {
-            prealloc.set(value, loaded);
-          } else {
-            if (!overflow) {
-              overflow = loaded > 0 ? [prealloc.slice(0, loaded)] : [];
-            }
-            overflow.push(value);
-          }
-          loaded += value.byteLength;
-          onProgress?.(loaded, totalBytes);
-        }
-
-        if (overflow) {
-          merged = concatChunks(overflow, loaded);
-        } else if (loaded === prealloc.byteLength) {
-          merged = prealloc;
-        } else {
-          const exact = new Uint8Array(new ArrayBuffer(loaded));
-          exact.set(prealloc.subarray(0, loaded));
-          merged = exact;
-        }
-      } else {
-        const chunks: Uint8Array[] = [];
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          chunks.push(value);
-          loaded += value.byteLength;
-          onProgress?.(loaded, undefined);
-        }
-        merged = concatChunks(chunks, loaded);
-      }
-    } finally {
-      reader.releaseLock();
+  try {
+    const response = await fetch(url, { mode: 'cors', signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`Modell-Download fehlgeschlagen (HTTP ${response.status}) für ${key}`);
     }
-  } else {
-    const raw = await response.arrayBuffer();
-    merged = new Uint8Array(raw);
-    onProgress?.(merged.byteLength, merged.byteLength);
+
+    const contentLengthHeader = response.headers.get('content-length');
+    const parsedTotal = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
+    const totalBytes = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : undefined;
+
+    if (response.body) {
+      const reader = response.body.getReader();
+      let loaded = 0;
+
+      try {
+        if (totalBytes !== undefined) {
+          // Pre-allocate once to avoid duplicating large model buffers in RAM on iOS
+          const prealloc = new Uint8Array(new ArrayBuffer(totalBytes));
+          let overflow: Uint8Array[] | null = null;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+
+            if (!overflow && loaded + value.byteLength <= prealloc.byteLength) {
+              prealloc.set(value, loaded);
+            } else {
+              if (!overflow) {
+                overflow = loaded > 0 ? [prealloc.slice(0, loaded)] : [];
+              }
+              overflow.push(value);
+            }
+            loaded += value.byteLength;
+            onProgress?.(loaded, totalBytes);
+          }
+
+          if (overflow) {
+            merged = concatChunks(overflow, loaded);
+          } else if (loaded === prealloc.byteLength) {
+            merged = prealloc;
+          } else {
+            const exact = new Uint8Array(new ArrayBuffer(loaded));
+            exact.set(prealloc.subarray(0, loaded));
+            merged = exact;
+          }
+        } else {
+          const chunks: Uint8Array[] = [];
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            chunks.push(value);
+            loaded += value.byteLength;
+            onProgress?.(loaded, undefined);
+          }
+          merged = concatChunks(chunks, loaded);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    } else {
+      const raw = await response.arrayBuffer();
+      merged = new Uint8Array(raw);
+      onProgress?.(merged.byteLength, merged.byteLength);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`Modell-Download Zeitüberschreitung (${FETCH_TIMEOUT_MS / 1000} s) für ${key}`, {
+        cause: err,
+      });
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
   }
 
   const downloadMs = Math.round(performance.now() - startedAt);

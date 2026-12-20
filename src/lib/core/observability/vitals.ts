@@ -115,14 +115,3 @@ export function getVitalsSnapshot(): WebVitalsSnapshot {
     updatedAt,
   };
 }
-
-/**
- * Beendet alle registrierten Observer (z. B. für Tests oder Teardown).
- */
-export function disposeVitalsObserver(): void {
-  while (observers.length > 0) {
-    const observer = observers.pop();
-    observer?.disconnect();
-  }
-  initialized = false;
-}

@@ -7,10 +7,7 @@
 		| 'drink'
 		| 'fruit'
 		| 'vegetable'
-		| 'dairy'
 		| 'sweet'
-		| 'side'
-		| 'snack'
 		| 'barcode'
 		| 'label'
 		| 'food';
@@ -81,22 +78,10 @@
 			<path d="M14.8 9.2 18.5 5.5" />
 			<path d="M15.6 5.2c.2 1.6 0 2.8-.8 4M18.8 8.4c-1.6-.2-2.8 0-4 .8" />
 			<path d="M9.6 12.8 11.4 14.6M7.6 15.6l1.2 1.2" />
-		{:else if name === 'dairy'}
-			<path d="M8 8.5h8v10.5a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8.5Z" />
-			<path d="M8 8.5 10 4.5h4l2 4" />
-			<path d="M8 13.5h8" />
 		{:else if name === 'sweet'}
 			<circle cx="12" cy="12" r="3" />
 			<path d="M9.4 10.6 5.8 8.5c-.6-.3-1.3.1-1.3.8v5.4c0 .7.7 1.1 1.3.8l3.6-2.1" />
 			<path d="M14.6 10.6 18.2 8.5c.6-.3 1.3.1 1.3.8v5.4c0 .7-.7 1.1-1.3.8l-3.6-2.1" />
-		{:else if name === 'side'}
-			<path d="M4.5 12.5h15a7.5 7.5 0 0 1-15 0Z" />
-			<path d="M9 20h6" />
-			<path d="M7 12.5c0-2.1 2.2-3.5 5-3.5s5 1.4 5 3.5" />
-			<path d="M9.5 6.2v1.2M12 5.3v1.2M14.5 6.2v1.2" />
-		{:else if name === 'snack'}
-			<path d="M18.8 12.2a6.8 6.8 0 1 1-7-7 2.6 2.6 0 0 0 3.2 3.3 2.6 2.6 0 0 0 3.8 3.7Z" />
-			<path d="M9.5 10.8h.01M10.2 14.8h.01M14.2 14h.01" stroke-width="2" />
 		{:else if name === 'barcode'}
 			<path d="M4.5 6v12M8.2 6v12M11.8 6v9M15.2 6v12M19.5 6v12" />
 			<path d="M11.8 17.8v.2" />

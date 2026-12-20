@@ -281,7 +281,3 @@ export function exportObservabilityJson(diag: DeviceDiagnostics, runs: Benchmark
 
   return JSON.stringify(payload, null, 2);
 }
-
-export function exportDiagnosticsJson(diag: DeviceDiagnostics, runs: BenchmarkRun[]): string {
-  return exportObservabilityJson(diag, runs);
-}

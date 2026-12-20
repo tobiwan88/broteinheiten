@@ -10,7 +10,6 @@ import type {
 const STORAGE_KEYS = {
 	unitMode: 'be_unit_mode',
 	analysisMode: 'be_analysis_mode',
-	visionVariant: 'be_vision_variant',
 	backend: 'be_execution_backend',
 	enabledPacks: 'be_enabled_packs',
 	ocrRussian: 'be_ocr_russian',
@@ -65,32 +64,20 @@ function writeStorage(key: string, value: string): void {
 	}
 }
 
-function readStoredVisionVariant(): VisionModelVariant {
-	// Defektes INT8-Modell (cos ≈ 0, ~3× langsamer) aus Altbeständen sauber auf FP32 migrieren.
-	if (hasBrowser()) {
-		try {
-			const raw = window.localStorage.getItem(STORAGE_KEYS.visionVariant);
-			if (raw && raw !== 'fp32') {
-				window.localStorage.setItem(STORAGE_KEYS.visionVariant, 'fp32');
-			}
-		} catch {
-			// Ignore Safari private mode / storage errors
-		}
-	}
-	return 'fp32';
-}
-
 export class SettingsStore {
 	unitMode = $state<UnitMode>(readStoredEnum(STORAGE_KEYS.unitMode, ['BE', 'KE'] as const, 'BE'));
 	analysisMode = $state<AnalysisMode>(
 		readStoredEnum(STORAGE_KEYS.analysisMode, ['auto', 'label', 'food'] as const, 'auto')
 	);
-	visionVariant = $state<VisionModelVariant>(readStoredVisionVariant());
 	backend = $state<ExecutionBackend>(
 		readStoredEnum(STORAGE_KEYS.backend, ['wasm', 'webgpu'] as const, 'wasm')
 	);
 	enabledPacks = $state<FoodPackId[]>(readStoredEnabledPacks());
 	ocrRussian = $state<boolean>(readStoredBool(STORAGE_KEYS.ocrRussian, false));
+
+	get visionVariant(): VisionModelVariant {
+		return 'fp32';
+	}
 
 	setUnitMode(next: UnitMode): void {
 		this.unitMode = next;
@@ -100,11 +87,6 @@ export class SettingsStore {
 	setAnalysisMode(next: AnalysisMode): void {
 		this.analysisMode = next;
 		writeStorage(STORAGE_KEYS.analysisMode, next);
-	}
-
-	setVisionVariant(_next: VisionModelVariant): void {
-		this.visionVariant = 'fp32';
-		writeStorage(STORAGE_KEYS.visionVariant, 'fp32');
 	}
 
 	setBackend(next: ExecutionBackend): void {
@@ -124,11 +106,6 @@ export class SettingsStore {
 			? this.enabledPacks.filter((id) => id !== packId)
 			: [...this.enabledPacks, packId];
 		this.enabledPacks = normalizeEnabledPacks(next);
-		writeStorage(STORAGE_KEYS.enabledPacks, JSON.stringify(this.enabledPacks));
-	}
-
-	setEnabledPacks(packs: readonly FoodPackId[]): void {
-		this.enabledPacks = normalizeEnabledPacks(packs);
 		writeStorage(STORAGE_KEYS.enabledPacks, JSON.stringify(this.enabledPacks));
 	}
 }

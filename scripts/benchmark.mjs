@@ -156,15 +156,21 @@ function countLucideImports() {
   const uniqueIcons = new Set();
   for (const file of srcFiles) {
     const content = fs.readFileSync(file, 'utf8');
-    const re = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-svelte['"]/g;
+    const reNamed = /import\s*\{([^}]+)\}\s*from\s*['"]lucide-svelte['"]/g;
     let match;
-    while ((match = re.exec(content)) !== null) {
+    while ((match = reNamed.exec(content)) !== null) {
       const icons = match[1]
         .split(',')
         .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
         .filter(Boolean);
       for (const icon of icons) uniqueIcons.add(icon);
       files.push({ file: path.relative(rootDir, file), icons });
+    }
+    const reDirect = /import\s+\w+\s+from\s*['"]lucide-svelte\/icons\/([^'"]+)['"]/g;
+    while ((match = reDirect.exec(content)) !== null) {
+      const icon = match[1].trim();
+      uniqueIcons.add(icon);
+      files.push({ file: path.relative(rootDir, file), icons: [icon] });
     }
   }
   const lucideIconsDir = path.join(rootDir, 'node_modules', 'lucide-svelte', 'dist', 'icons');
@@ -718,6 +724,18 @@ async function readCacheInfo(page) {
   });
 }
 
+const FILE_INPUT_SELECTOR = 'input[type="file"][aria-label="Foto aus Mediathek wählen"]';
+
+async function waitForCameraReady(page) {
+  await page.getByRole('button', { name: /Suche \/ BLS/ }).waitFor({ state: 'visible' });
+}
+
+async function setAnalysisMode(page, mode) {
+  await page.evaluate((m) => localStorage.setItem('be_analysis_mode', m), mode);
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitForCameraReady(page);
+}
+
 async function measureFirstLoad(browser, label) {
   const context = await browser.newContext({ locale: 'de-DE' });
   const page = await context.newPage();
@@ -740,7 +758,7 @@ async function measureFirstLoad(browser, label) {
 
   const t0 = performance.now();
   await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
-  await page.getByRole('heading', { name: 'Wie viele BE sind das?' }).waitFor({ state: 'visible' });
+  await waitForCameraReady(page);
   const readyMs = Math.round(performance.now() - t0);
 
   const perf = await page.evaluate(() => {
@@ -775,19 +793,17 @@ async function measureFirstLoad(browser, label) {
 }
 
 async function goBackToCamera(page) {
-  const backBtn = page.locator('.back-btn').filter({ hasText: 'Zurück' }).first();
-  if (await backBtn.isVisible().catch(() => false)) {
-    await backBtn.click();
-  } else {
-    await page.getByRole('button', { name: /Neues Foto|Zurück/ }).first().click();
-  }
-  await page.getByRole('heading', { name: 'Wie viele BE sind das?' }).waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  await waitForCameraReady(page);
+}
+
+async function uploadFixture(page, fixtureFile) {
+  await page.locator(FILE_INPUT_SELECTOR).first().setInputFiles(path.join(FIXTURES_DIR, fixtureFile));
 }
 
 async function runFoodUpload(page, fixtureFile) {
-  await page.getByRole('radio', { name: 'Loses Essen' }).click();
   const wallStart = performance.now();
-  await page.getByLabel('Foto aus Mediathek wählen').setInputFiles(path.join(FIXTURES_DIR, fixtureFile));
+  await uploadFixture(page, fixtureFile);
   await page.getByRole('heading', { name: 'Was ist das?' }).waitFor({ state: 'visible', timeout: 180_000 });
   const wallMs = Math.round(performance.now() - wallStart);
   const top3 = (await page.locator('.candidate-card .candidate-name').allTextContents()).map((s) => s.trim());
@@ -799,9 +815,8 @@ async function runFoodUpload(page, fixtureFile) {
 }
 
 async function runAutoPrecheckUpload(page, fixtureFile, expectedHeadingRe) {
-  await page.getByRole('radio', { name: 'Auto' }).click();
   const wallStart = performance.now();
-  await page.getByLabel('Foto aus Mediathek wählen').setInputFiles(path.join(FIXTURES_DIR, fixtureFile));
+  await uploadFixture(page, fixtureFile);
   await page.getByRole('heading', { name: expectedHeadingRe }).waitFor({ state: 'visible', timeout: 150_000 });
   const wallMs = Math.round(performance.now() - wallStart);
   const history = await readAppTelemetry(page);
@@ -811,9 +826,8 @@ async function runAutoPrecheckUpload(page, fixtureFile, expectedHeadingRe) {
 }
 
 async function runOcrUpload(page, fixtureFile) {
-  await page.getByRole('radio', { name: 'Etikett / Tabelle' }).click();
   const wallStart = performance.now();
-  await page.getByLabel('Foto aus Mediathek wählen').setInputFiles(path.join(FIXTURES_DIR, fixtureFile));
+  await uploadFixture(page, fixtureFile);
   await page
     .getByRole('heading', { name: /Nährwerte erkannt|Tabelle nicht eindeutig/ })
     .waitFor({ state: 'visible', timeout: 150_000 });
@@ -840,6 +854,7 @@ async function runBrowserSuite(browserType, label, launchOptions) {
   try {
     // 1. First load + FP32 Cold Vision + FP32 Warm Vision (all 4 food photos)
     const { context, page, readyMs, perf } = await measureFirstLoad(browser, label);
+    await setAnalysisMode(page, 'food');
 
     const fp32Cold = await runFoodUpload(page, 'apple.jpg');
     console.log(
@@ -856,6 +871,7 @@ async function runBrowserSuite(browserType, label, launchOptions) {
     }
 
     // 2. OCR Cold (label-de.png) + OCR Warm (repeat label-de.png to isolate worker init vs recognize)
+    await setAnalysisMode(page, 'label');
     const ocrCold = await runOcrUpload(page, 'label-de.png');
     console.log(
       `[${label}] OCR Cold (label-de.png): wall=${ocrCold.wallMs} ms | total=${ocrCold.benchmark?.totalMs} ms | infer=${ocrCold.benchmark?.inferenceMs} ms | heading="${ocrCold.heading}" | KH=${ocrCold.khValue}`
@@ -866,6 +882,7 @@ async function runBrowserSuite(browserType, label, launchOptions) {
     );
 
     // 3. Auto-Mode Precheck (barcode scan + canvas heuristic)
+    await setAnalysisMode(page, 'auto');
     const autoFood = await runAutoPrecheckUpload(page, 'apple.jpg', /Was ist das\?/);
     console.log(
       `[${label}] Auto Precheck+Vision (apple.jpg): wall=${autoFood.wallMs} ms | total=${autoFood.benchmark?.totalMs} ms | prep=${autoFood.benchmark?.preprocessMs} ms | infer=${autoFood.benchmark?.inferenceMs} ms | route=${autoFood.benchmark?.route} | notes="${autoFood.benchmark?.notes ?? ''}"`
@@ -879,29 +896,8 @@ async function runBrowserSuite(browserType, label, launchOptions) {
       `[${label}] Auto Precheck+OCR (label-de.png): wall=${autoLabel.wallMs} ms | total=${autoLabel.benchmark?.totalMs} ms | prep=${autoLabel.benchmark?.preprocessMs} ms | infer=${autoLabel.benchmark?.inferenceMs} ms | route=${autoLabel.benchmark?.route} | notes="${autoLabel.benchmark?.notes ?? ''}"`
     );
 
-    // 4. INT8 Cold (fresh reload, switch variant to int8) + INT8 Warm
-    await page.evaluate(() => localStorage.setItem('be_vision_variant', 'int8'));
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.getByRole('heading', { name: 'Wie viele BE sind das?' }).waitFor({ state: 'visible' });
-
-    const int8Cold = await runFoodUpload(page, 'apple.jpg');
-    console.log(
-      `[${label}] INT8 Cold (apple.jpg): wall=${int8Cold.wallMs} ms | total=${int8Cold.benchmark?.totalMs} ms | download=${int8Cold.benchmark?.modelDownloadMs ?? 0} ms | coldStart=${int8Cold.benchmark?.coldStartMs ?? '–'} ms | prep=${int8Cold.benchmark?.preprocessMs} ms | infer=${int8Cold.benchmark?.inferenceMs} ms | Top-3: ${int8Cold.top3.join(', ')}`
-    );
-
-    const int8Warm = [];
-    for (const file of ['banana.jpg', 'pretzel.jpg', 'chocolate.jpg']) {
-      const res = await runFoodUpload(page, file);
-      int8Warm.push(res);
-      console.log(
-        `[${label}] INT8 Warm (${file}): wall=${res.wallMs} ms | total=${res.benchmark?.totalMs} ms | prep=${res.benchmark?.preprocessMs} ms | infer=${res.benchmark?.inferenceMs} ms | Top-3: ${res.top3.join(', ')}`
-      );
-    }
-
-    // 5. FP32 Cached Reload (verify OPFS/Cache API hit latency)
-    await page.evaluate(() => localStorage.setItem('be_vision_variant', 'fp32'));
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.getByRole('heading', { name: 'Wie viele BE sind das?' }).waitFor({ state: 'visible' });
+    // 4. FP32 Cached Reload (verify OPFS/Cache API hit latency)
+    await setAnalysisMode(page, 'food');
     const fp32Cached = await runFoodUpload(page, 'apple.jpg');
     console.log(
       `[${label}] FP32 Cached Reload (apple.jpg): wall=${fp32Cached.wallMs} ms | total=${fp32Cached.benchmark?.totalMs} ms | download=${fp32Cached.benchmark?.modelDownloadMs ?? 0} ms | coldStart=${fp32Cached.benchmark?.coldStartMs ?? '–'} ms | infer=${fp32Cached.benchmark?.inferenceMs} ms | notes="${fp32Cached.benchmark?.notes ?? ''}"`
@@ -915,7 +911,6 @@ async function runBrowserSuite(browserType, label, launchOptions) {
       version,
       firstLoad: { readyMs, ...perf },
       fp32: { cold: fp32Cold, warm: fp32Warm, cachedReload: fp32Cached },
-      int8: { cold: int8Cold, warm: int8Warm },
       ocr: { cold: ocrCold, warm: ocrWarm },
       auto: { food: autoFood, label: autoLabel },
       cacheInfo,

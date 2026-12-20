@@ -6,8 +6,11 @@ import {
   calculateCarbs,
   calculateKE,
   calculateUnits,
+  estimateFoodUnits,
   formatDecimalDe,
+  getDefaultPortion,
 } from '../be/calculator.ts';
+import type { FoodItem } from '../../types/index.ts';
 
 describe('beCalculator', () => {
   it('uses standard 12 g per BE and 10 g per KE constants', () => {
@@ -56,5 +59,57 @@ describe('beCalculator', () => {
     expect(formatDecimalDe(1.5)).toBe('1,5');
     expect(formatDecimalDe(2)).toBe('2,0');
     expect(formatDecimalDe(3.25, 2)).toBe('3,25');
+  });
+
+  it('resolves default portion and estimates food units for solid and liquid items', () => {
+    const apple: FoodItem = {
+      id: 'apfel',
+      nameDe: 'Apfel',
+      category: 'obst',
+      pack: 'de-core',
+      khPer100g: 11.4,
+      promptsEn: [],
+      portions: [
+        { label: 'Klein', grams: 120 },
+        { label: 'Mittel', grams: 150 },
+        { label: 'Groß', grams: 200 },
+      ],
+    };
+    const cola: FoodItem = {
+      id: 'cola',
+      nameDe: 'Cola',
+      category: 'getraenke',
+      pack: 'de-core',
+      khPer100g: 10.6,
+      promptsEn: [],
+      portions: [{ label: 'Klein', grams: 200 }],
+      isLiquid: true,
+    };
+    const emptyPortions: FoodItem = {
+      id: 'custom',
+      nameDe: 'Custom',
+      category: 'herzhaft',
+      pack: 'de-core',
+      khPer100g: 12,
+      promptsEn: [],
+      portions: [],
+    };
+
+    expect(getDefaultPortion(apple).grams).toBe(150);
+    expect(getDefaultPortion(cola).grams).toBe(200);
+    expect(getDefaultPortion(emptyPortions)).toEqual({ label: 'Mittel', grams: 100 });
+
+    expect(estimateFoodUnits(apple, 'BE')).toEqual({
+      portion: { label: 'Mittel', grams: 150 },
+      carbsGrams: 17.1,
+      units: 1.4,
+      unitText: 'g',
+    });
+    expect(estimateFoodUnits(cola, 'KE')).toEqual({
+      portion: { label: 'Klein', grams: 200 },
+      carbsGrams: 21.2,
+      units: 2.1,
+      unitText: 'ml',
+    });
   });
 });

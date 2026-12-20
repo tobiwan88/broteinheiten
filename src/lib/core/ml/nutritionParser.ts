@@ -5,6 +5,7 @@ export interface ParsedNutrition {
   kcalPer100g?: number;
   servingGrams?: number;
   khPerServing?: number;
+  isLiquid?: boolean;
   detectedLines: string[];
   warnings: string[];
 }
@@ -298,6 +299,7 @@ export function parseNutritionText(rawText: string): ParsedNutrition {
     kcalPer100g,
     servingGrams,
     khPerServing,
+    isLiquid: isLiquid || undefined,
     detectedLines,
     warnings,
   };

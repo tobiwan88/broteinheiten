@@ -28,6 +28,44 @@ function loadOcrModule(): Promise<typeof import('./ocr.ts')> {
   return ocrModulePromise;
 }
 
+async function terminateOcrIfLoaded(): Promise<void> {
+  if (!ocrModulePromise) return;
+  const mod = await ocrModulePromise.catch(() => null);
+  if (mod) {
+    await mod.terminateOcrWorker();
+  }
+}
+
+async function runExclusiveVision(
+  file: Blob,
+  options: { variant: VisionModelVariant; backend: ExecutionBackend; enabledPacks: FoodPackId[] },
+  onProgress?: (p: AnalysisProgress) => void
+) {
+  // Never keep OCR and Vision WASM heaps alive simultaneously on iOS Safari
+  await terminateOcrIfLoaded();
+  return runVision(file, options, (vp) => onProgress?.(vp));
+}
+
+async function runExclusiveOcr(
+  file: Blob,
+  includeRussian: boolean,
+  onProgress?: (p: AnalysisProgress) => void
+): Promise<OcrNutritionResult> {
+  // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
+  terminateVisionWorker();
+  const { runOcr } = await loadOcrModule();
+  return runOcr(
+    file,
+    (p) =>
+      onProgress?.({
+        stage: 'ocr',
+        message: `Lese Text… ${Math.round(p * 100)} %`,
+        progress: p,
+      }),
+    includeRussian
+  );
+}
+
 const ANCHOR_LABEL_MARGIN = 0.03;
 
 export interface AnalysisOptions {
@@ -143,10 +181,10 @@ export async function analyzeImage(
         variant: options.visionVariant,
         backend: options.backend,
       });
-      const vRes = await runVision(
+      const vRes = await runExclusiveVision(
         file,
         { variant: options.visionVariant, backend: options.backend, enabledPacks },
-        (vp) => onProgress?.(vp)
+        onProgress
       ).finally(() => visionSpan.end());
 
       route = 'food';
@@ -222,17 +260,7 @@ export async function analyzeImage(
           barcode?.barcode
         );
         const ocrSpan = startSpan('pipeline.ocr', { includeRussian });
-        const { runOcr } = await loadOcrModule();
-        ocr = await runOcr(
-          file,
-          (p) =>
-            onProgress?.({
-              stage: 'ocr',
-              message: `Lese Text… ${Math.round(p * 100)} %`,
-              progress: p,
-            }),
-          includeRussian
-        ).finally(() => ocrSpan.end());
+        ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => ocrSpan.end());
         if (includeRussian) notes.push('OCR: deu+eng+rus');
         route = 'label';
         inferenceMs = ocr.elapsedMs;
@@ -252,17 +280,7 @@ export async function analyzeImage(
         if (!precheck.isGrayZone && precheck.recommendedRoute === 'label') {
           onProgress?.({ stage: 'ocr', message: 'Lese Nährwerttabelle…', progress: 0 });
           const ocrSpan = startSpan('pipeline.ocr', { includeRussian });
-          const { runOcr } = await loadOcrModule();
-          ocr = await runOcr(
-            file,
-            (p) =>
-              onProgress?.({
-                stage: 'ocr',
-                message: `Lese Text… ${Math.round(p * 100)} %`,
-                progress: p,
-              }),
-            includeRussian
-          ).finally(() => ocrSpan.end());
+          ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => ocrSpan.end());
           if (includeRussian) notes.push('OCR: deu+eng+rus');
           route = 'label';
           inferenceMs = ocr.elapsedMs;
@@ -277,10 +295,10 @@ export async function analyzeImage(
             variant: options.visionVariant,
             backend: options.backend,
           });
-          const vRes = await runVision(
+          const vRes = await runExclusiveVision(
             file,
             { variant: options.visionVariant, backend: options.backend, enabledPacks },
-            (vp) => onProgress?.(vp)
+            onProgress
           ).finally(() => visionSpan.end());
 
           actualBackend = vRes.actualBackend;
@@ -313,17 +331,9 @@ export async function analyzeImage(
             onProgress?.({ stage: 'ocr', message: 'Lese Nährwerttabelle…', progress: 0 });
             try {
               const ocrSpan = startSpan('pipeline.ocr', { includeRussian, fromGrayZone: true });
-              const { runOcr } = await loadOcrModule();
-              ocr = await runOcr(
-                file,
-                (p) =>
-                  onProgress?.({
-                    stage: 'ocr',
-                    message: `Lese Text… ${Math.round(p * 100)} %`,
-                    progress: p,
-                  }),
-                includeRussian
-              ).finally(() => ocrSpan.end());
+              ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() =>
+                ocrSpan.end()
+              );
               if (includeRussian) notes.push('OCR: deu+eng+rus');
               route = 'label';
               inferenceMs += ocr.elapsedMs;
@@ -424,10 +434,5 @@ export async function analyzeImage(
  */
 export async function releaseMlResources(): Promise<void> {
   terminateVisionWorker();
-  if (ocrModulePromise) {
-    const mod = await ocrModulePromise.catch(() => null);
-    if (mod) {
-      await mod.terminateOcrWorker();
-    }
-  }
+  await terminateOcrIfLoaded();
 }

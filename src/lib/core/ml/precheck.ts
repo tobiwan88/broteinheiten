@@ -1,4 +1,5 @@
 import type { PrecheckResult, PrecheckSignals } from '../../types/index.ts';
+import { decodeImage, releaseCanvas } from './image.ts';
 
 const SAMPLE_SIZE = 256;
 const GRAY_ZONE_LOW = 0.3;
@@ -14,47 +15,23 @@ async function decodeToCanvasPixels(file: Blob, targetSize: number): Promise<Ima
   canvas.height = targetSize;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvas(canvas);
     throw new Error('2D Canvas-Kontext nicht verfügbar.');
   }
 
+  let decoded = null;
   try {
-    if (typeof createImageBitmap === 'function') {
-      const bitmap = await createImageBitmap(file);
-      try {
-        // Center-crop square for consistent aspect-ratio heuristics
-        const minDim = Math.min(bitmap.width, bitmap.height);
-        const sx = (bitmap.width - minDim) / 2;
-        const sy = (bitmap.height - minDim) / 2;
-        ctx.drawImage(bitmap, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
-      } finally {
-        // Crucial for iOS Safari RAM
-        bitmap.close();
-      }
-    } else {
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('Bild konnte nicht geladen werden.'));
-          el.src = url;
-        });
-        const minDim = Math.min(img.naturalWidth, img.naturalHeight);
-        const sx = (img.naturalWidth - minDim) / 2;
-        const sy = (img.naturalHeight - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-
+    decoded = await decodeImage(file);
+    // Center-crop square for consistent aspect-ratio heuristics
+    const minDim = Math.min(decoded.width, decoded.height);
+    const sx = (decoded.width - minDim) / 2;
+    const sy = (decoded.height - minDim) / 2;
+    ctx.drawImage(decoded.source, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
     return ctx.getImageData(0, 0, targetSize, targetSize);
   } finally {
+    decoded?.dispose();
     // Release backing store immediately on iOS WebKit
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvas(canvas);
   }
 }
 

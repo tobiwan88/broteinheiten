@@ -9,7 +9,7 @@ export const FOOD_PACKS: FoodPackMeta[] = [
   {
     id: 'de-core',
     nameDe: 'Deutschland Basis',
-    descriptionDe: '42 Alltags-Lebensmittel + 12 Getränke (Obst, Gemüse, Backwaren, Snacks & Beilagen)',
+    descriptionDe: '43 Alltags-Lebensmittel + 12 Getränke (Obst, Gemüse, Backwaren, Snacks & Beilagen)',
     badge: 'DE',
     defaultEnabled: true,
     required: true,

@@ -242,7 +242,7 @@ test('5. 1-Tap-Getränke (ml, Normal vs. Zero) & BLS-4.0-Sheet', async ({ page }
   await expect(page.locator('.hero-be-sub')).toContainText('0,0 g Kohlenhydrate');
 
   // Zurück zur Kamera und "Suche / BLS" öffnen
-  await page.getByRole('button', { name: /Weiteres hinzufügen/ }).click();
+  await page.getByRole('button', { name: /Abbrechen/ }).click();
   await page.getByRole('button', { name: /Suche \/ BLS/ }).click();
   const blsDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
   await expect(blsDialog).toBeVisible();

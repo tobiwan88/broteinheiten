@@ -5,6 +5,7 @@ import type {
   VisionModelVariant,
 } from '../../types/index.ts';
 import { startSpan } from '../observability/spans.ts';
+import { decodeImage, releaseCanvas } from './image.ts';
 import type {
   VisionWorkerRequest,
   VisionWorkerResponse,
@@ -13,8 +14,6 @@ import type {
 // Official Apple MobileCLIP2-S0 preprocess_cfg (timm/MobileCLIP2-S0-OpenCLIP):
 // raw RGB in [0, 1] without ImageNet mean/std subtraction.
 const IMAGE_SIZE = 256;
-const IMAGE_MEAN: readonly [number, number, number] = [0.0, 0.0, 0.0];
-const IMAGE_STD: readonly [number, number, number] = [1.0, 1.0, 1.0];
 
 export interface VisionProgress {
   stage: 'download' | 'vision';
@@ -81,8 +80,6 @@ function getOrCreateWorker(): Worker {
 
   instance.addEventListener('message', (event: MessageEvent<VisionWorkerResponse>) => {
     const msg = event.data;
-    if (msg.type === 'disposed') return;
-
     const req = pending.get(msg.requestId);
     if (!req) return;
 
@@ -136,18 +133,12 @@ function rgbaToChwBuffer(data: Uint8ClampedArray): ArrayBuffer {
   const chwBuffer = new ArrayBuffer(3 * channelSize * 4);
   const chw = new Float32Array(chwBuffer);
 
-  const meanR = IMAGE_MEAN[0];
-  const meanG = IMAGE_MEAN[1];
-  const meanB = IMAGE_MEAN[2];
-  const stdR = IMAGE_STD[0];
-  const stdG = IMAGE_STD[1];
-  const stdB = IMAGE_STD[2];
-
+  // MobileCLIP2-S0 expects raw RGB in [0, 1] without ImageNet mean/std subtraction
   for (let i = 0; i < channelSize; i++) {
     const p = i * 4;
-    chw[i] = ((data[p] ?? 0) / 255 - meanR) / stdR;
-    chw[channelSize + i] = ((data[p + 1] ?? 0) / 255 - meanG) / stdG;
-    chw[2 * channelSize + i] = ((data[p + 2] ?? 0) / 255 - meanB) / stdB;
+    chw[i] = (data[p] ?? 0) / 255;
+    chw[channelSize + i] = (data[p + 1] ?? 0) / 255;
+    chw[2 * channelSize + i] = (data[p + 2] ?? 0) / 255;
   }
 
   return chwBuffer;
@@ -169,7 +160,7 @@ function getLiveCanvasContext(): CanvasRenderingContext2D | null {
 }
 
 /**
- * 256×256 Center-Crop → RGB CHW Float32 mit CLIP Mean/Std.
+ * 256×256 Center-Crop → RGB CHW Float32 Rohpixel im Bereich [0, 1] (MobileCLIP2-S0).
  * Gibt ImageBitmap & Canvas sofort für iOS Safari frei.
  */
 async function preprocessImageToChw(file: Blob): Promise<{
@@ -182,54 +173,25 @@ async function preprocessImageToChw(file: Blob): Promise<{
   canvas.height = IMAGE_SIZE;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvas(canvas);
     throw new Error('2D Canvas-Kontext nicht verfügbar.');
   }
 
-  let imageWidth: number;
-  let imageHeight: number;
-
+  let decoded = null;
   try {
-    if (typeof createImageBitmap === 'function') {
-      const bitmap = await createImageBitmap(file);
-      try {
-        imageWidth = bitmap.width;
-        imageHeight = bitmap.height;
-        const minDim = Math.min(bitmap.width, bitmap.height);
-        const sx = (bitmap.width - minDim) / 2;
-        const sy = (bitmap.height - minDim) / 2;
-        ctx.drawImage(bitmap, sx, sy, minDim, minDim, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
-      } finally {
-        bitmap.close();
-      }
-    } else {
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('Bild konnte nicht geladen werden.'));
-          el.src = url;
-        });
-        imageWidth = img.naturalWidth;
-        imageHeight = img.naturalHeight;
-        const minDim = Math.min(img.naturalWidth, img.naturalHeight);
-        const sx = (img.naturalWidth - minDim) / 2;
-        const sy = (img.naturalHeight - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
+    decoded = await decodeImage(file);
+    const minDim = Math.min(decoded.width, decoded.height);
+    const sx = (decoded.width - minDim) / 2;
+    const sy = (decoded.height - minDim) / 2;
+    ctx.drawImage(decoded.source, sx, sy, minDim, minDim, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
 
     const { data } = ctx.getImageData(0, 0, IMAGE_SIZE, IMAGE_SIZE);
     const chwBuffer = rgbaToChwBuffer(data);
 
-    return { chwBuffer, imageWidth, imageHeight };
+    return { chwBuffer, imageWidth: decoded.width, imageHeight: decoded.height };
   } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    decoded?.dispose();
+    releaseCanvas(canvas);
   }
 }
 
@@ -351,10 +313,7 @@ export async function runLiveVisionFrame(
 }
 
 export function resetLiveVisionCanvas(): void {
-  if (liveCanvas) {
-    liveCanvas.width = 0;
-    liveCanvas.height = 0;
-  }
+  releaseCanvas(liveCanvas);
   liveCtx = null;
   liveCanvas = null;
 }

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import FlaskConical from 'lucide-svelte/icons/flask-conical';
+	import ImageIcon from 'lucide-svelte/icons/image';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { UnitMode } from '#lib/types/index.ts';
 
@@ -52,21 +54,7 @@
 				tabindex={hidden ? -1 : 0}
 				onclick={() => fileInputEl?.click()}
 			>
-				<svg
-					width="18"
-					height="18"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<rect x="3.5" y="4.5" width="17" height="15" rx="3" />
-					<circle cx="9" cy="9.5" r="1.5" />
-					<path d="m20.5 15.5-4.4-4.4a1.5 1.5 0 0 0-2.1 0L7 18.5" />
-				</svg>
+				<ImageIcon size={18} strokeWidth={1.5} aria-hidden="true" />
 			</button>
 
 			<button
@@ -76,21 +64,7 @@
 				tabindex={hidden ? -1 : 0}
 				onclick={onOpenLab}
 			>
-				<svg
-					width="18"
-					height="18"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M9.5 4.5h5" />
-					<path d="M10.5 4.5v4.8l-4.6 8.1A1.8 1.8 0 0 0 7.5 20h9a1.8 1.8 0 0 0 1.6-2.6l-4.6-8.1V4.5" />
-					<path d="M8.4 14.5h7.2" />
-				</svg>
+				<FlaskConical size={18} strokeWidth={1.5} aria-hidden="true" />
 			</button>
 		</div>
 	</div>

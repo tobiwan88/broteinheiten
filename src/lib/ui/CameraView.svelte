@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { calculateCarbs, calculateUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
+	import { estimateFoodUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import {
 		resetLiveVisionCanvas,
@@ -175,13 +175,7 @@
 	function formatCandidateEstimate(candidate: VisionCandidate): string {
 		const food = FOOD_MAP[candidate.foodId];
 		if (!food) return '';
-		const portion =
-			food.portions.find((p) => p.label === 'Mittel') ??
-			food.portions[Math.floor(food.portions.length / 2)] ??
-			food.portions[0];
-		const grams = portion?.grams ?? 100;
-		const carbs = calculateCarbs(grams, food.khPer100g);
-		const units = calculateUnits(carbs, settingsStore.unitMode);
+		const { units } = estimateFoodUnits(food, settingsStore.unitMode);
 		return `~${formatDecimalDe(units)} ${settingsStore.unitMode}`;
 	}
 

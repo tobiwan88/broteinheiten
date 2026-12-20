@@ -20,6 +20,7 @@ describe('parseNutritionText', () => {
     expect(result.servingGrams).toBe(30);
     expect(result.khPerServing).toBe(17.5);
     expect(result.warnings).toHaveLength(0);
+    expect(result.isLiquid).toBeUndefined();
     expect(result.detectedLines.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -86,6 +87,7 @@ describe('parseNutritionText', () => {
       Kohlenhydrate 9,5 g
       davon Zucker 12,0 g
     `);
+    expect(liquid.isLiquid).toBe(true);
     expect(liquid.warnings.some((w) => w.includes('100 ml'))).toBe(true);
     expect(liquid.warnings.some((w) => w.includes('Zuckerwert'))).toBe(true);
 
@@ -144,6 +146,7 @@ describe('parseNutritionText', () => {
     expect(result.khPer100g).toBe(10.6);
     expect(result.sugarPer100g).toBe(10.2);
     expect(result.kcalPer100g).toBe(45);
+    expect(result.isLiquid).toBe(true);
     expect(result.warnings.some((w) => w.includes('100 ml'))).toBe(true);
   });
 });

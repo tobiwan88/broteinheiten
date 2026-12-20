@@ -1,7 +1,10 @@
 <script lang="ts">
 	import Search from 'lucide-svelte/icons/search';
 	import X from 'lucide-svelte/icons/x';
-	import { calculateCarbs, calculateUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
+	import {
+		estimateFoodUnits,
+		formatDecimalDe,
+	} from '#lib/core/be/calculator.ts';
 	import {
 		blsEntryToFoodItem,
 		loadBlsCatalog,
@@ -11,6 +14,7 @@
 	import { normalizeSearchText, scoreFuzzyMatch } from '#lib/core/catalog/fuzzy.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { BlsEntry, FoodCategory, FoodItem } from '#lib/types/index.ts';
+	import BottomSheet from './BottomSheet.svelte';
 	import FoodIcon from './FoodIcon.svelte';
 
 	export type BrowseTab = 'all' | FoodCategory | 'bls';
@@ -66,17 +70,6 @@
 		}
 	});
 
-	$effect(() => {
-		if (!open) return;
-		function onKeyDown(event: KeyboardEvent) {
-			if (event.key === 'Escape') {
-				onClose();
-			}
-		}
-		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
-	});
-
 	let curatedFoods = $derived(getFoodsByPacks(settingsStore.enabledPacks));
 
 	let rows = $derived.by<DisplayRow[]>(() => {
@@ -128,25 +121,10 @@
 		return result;
 	});
 
-	function getDefaultPortion(food: FoodItem) {
-		return (
-			food.portions.find((p) => p.label === 'Mittel') ??
-			food.portions[0] ?? { label: 'Mittel', grams: 100 }
-		);
-	}
-
-	function getRowDisplay(row: DisplayRow) {
-		const portion = getDefaultPortion(row.food);
-		const carbs = calculateCarbs(portion.grams, row.food.khPer100g);
-		const units = calculateUnits(carbs, unitMode);
-		const unitText = row.food.isLiquid ? 'ml' : 'g';
-		return { portion, units, unitText };
-	}
-
 	let displayRows = $derived(
 		rows.map((row) => ({
 			...row,
-			meta: getRowDisplay(row),
+			meta: estimateFoodUnits(row.food, unitMode),
 		}))
 	);
 
@@ -156,133 +134,81 @@
 	}
 </script>
 
-{#if open}
-	<div
-		class="sheet-backdrop"
-		role="presentation"
-		onclick={(e) => {
-			if (e.target === e.currentTarget) onClose();
-		}}
-	>
-		<div class="sheet browse-sheet" role="dialog" aria-modal="true" aria-label={dialogTitle}>
-			<div class="sheet-handle browse-handle" aria-hidden="true"></div>
-			<header class="sheet-header browse-header">
-				<h2 class="sheet-title browse-title">{dialogTitle}</h2>
-				<button type="button" class="sheet-close browse-close" aria-label="Suche schließen" onclick={onClose}>
-					<X size={18} />
-				</button>
-			</header>
-
-			<div class="sheet-body browse-body">
-				{#if activeTab === 'bls' && blsLoading}
-					<p class="status-note">BLS 4.0 wird geladen…</p>
-				{:else if rows.length === 0}
-					<p class="status-note">
-						Keine Treffer{#if query} für „{query}“{/if}.
-					</p>
-				{:else}
-					<div class="browse-list">
-						{#each displayRows as row (row.key)}
-							<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
-								<FoodIcon category={row.food.category} size={20} slot={true} />
-								<div class="row-main">
-									<div class="row-title-line">
-										<span class="row-name">{row.food.nameDe}</span>
-										{#if row.isBls}
-											<span class="row-badge">BLS 4.0</span>
-										{/if}
-									</div>
-									<div class="row-sub tabular">
-										{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
-									</div>
-								</div>
-								<span class="row-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
-							</button>
-						{/each}
+<BottomSheet
+	{open}
+	variant="modal"
+	label={dialogTitle}
+	title={dialogTitle}
+	closeLabel="Suche schließen"
+	height="min(64dvh, 560px)"
+	{onClose}
+>
+	{#if activeTab === 'bls' && blsLoading}
+		<p class="status-note">BLS 4.0 wird geladen…</p>
+	{:else if rows.length === 0}
+		<p class="status-note">
+			Keine Treffer{#if query} für „{query}“{/if}.
+		</p>
+	{:else}
+		<div class="browse-list">
+			{#each displayRows as row (row.key)}
+				<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
+					<FoodIcon category={row.food.category} size={20} slot={true} />
+					<div class="row-main">
+						<div class="row-title-line">
+							<span class="row-name">{row.food.nameDe}</span>
+							{#if row.isBls}
+								<span class="row-badge">BLS 4.0</span>
+							{/if}
+						</div>
+						<div class="row-sub tabular">
+							{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
+						</div>
 					</div>
-				{/if}
-			</div>
-
-			<div class="browse-controls">
-				<div class="tabs-scroll" role="tablist" aria-label="Kategorien">
-					{#each TABS as tab (tab.id)}
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeTab === tab.id}
-							class="tab-pill"
-							onclick={() => (activeTab = tab.id)}
-						>
-							{tab.label}
-						</button>
-					{/each}
-				</div>
-
-				<div class="search-field">
-					<Search size={16} />
-					<input
-						type="search"
-						aria-label="Lebensmittel oder Getränke suchen"
-						placeholder="Suchen (z. B. Apfelschorle, Pumpernickel)…"
-						bind:value={query}
-					/>
-					{#if query}
-						<button
-							type="button"
-							class="search-clear"
-							aria-label="Suche leeren"
-							onclick={() => (query = '')}
-						>
-							<X size={14} />
-						</button>
-					{/if}
-				</div>
-			</div>
+					<span class="row-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+				</button>
+			{/each}
 		</div>
-	</div>
-{/if}
+	{/if}
+
+	{#snippet footer()}
+		<div class="tabs-scroll" role="tablist" aria-label="Kategorien">
+			{#each TABS as tab (tab.id)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeTab === tab.id}
+					class="tab-pill"
+					onclick={() => (activeTab = tab.id)}
+				>
+					{tab.label}
+				</button>
+			{/each}
+		</div>
+
+		<div class="search-field">
+			<Search size={16} />
+			<input
+				type="search"
+				aria-label="Lebensmittel oder Getränke suchen"
+				placeholder="Suchen (z. B. Apfelschorle, Pumpernickel)…"
+				bind:value={query}
+			/>
+			{#if query}
+				<button
+					type="button"
+					class="search-clear"
+					aria-label="Suche leeren"
+					onclick={() => (query = '')}
+				>
+					<X size={14} />
+				</button>
+			{/if}
+		</div>
+	{/snippet}
+</BottomSheet>
 
 <style>
-	.browse-sheet {
-		height: min(64dvh, 560px);
-		background: var(--sheet-bg, #f6f5f1);
-		color: var(--sheet-text, #1b2326);
-		border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
-	}
-
-	@media (min-width: 640px) {
-		.browse-sheet {
-			border-radius: var(--radius-sheet, 28px);
-		}
-	}
-
-	.browse-handle {
-		background: rgba(27, 35, 38, 0.16);
-	}
-
-	.browse-header {
-		border-bottom-color: var(--sheet-hairline, rgba(27, 35, 38, 0.08));
-	}
-
-	.browse-title {
-		color: var(--sheet-text, #1b2326);
-	}
-
-	.browse-close {
-		background: var(--sheet-surface, #eceae4);
-		color: var(--sheet-text, #1b2326);
-	}
-
-	.browse-controls {
-		padding: 10px 20px calc(12px + env(safe-area-inset-bottom, 0px));
-		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
-		background: var(--sheet-bg, #f6f5f1);
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		flex-shrink: 0;
-	}
-
 	.search-field {
 		display: flex;
 		align-items: center;
@@ -290,13 +216,13 @@
 		padding: 0 12px;
 		min-height: 44px;
 		border-radius: 14px;
-		background: var(--sheet-surface, #eceae4);
-		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
-		color: var(--sheet-text-muted, #5c6669);
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+		color: var(--sheet-text-muted);
 	}
 
 	.search-field:focus-within {
-		border-color: var(--accent, #3f7a5c);
+		border-color: var(--accent);
 		background: #ffffff;
 	}
 
@@ -306,12 +232,12 @@
 		border: 0;
 		background: transparent;
 		font-size: 16px;
-		color: var(--sheet-text, #1b2326);
+		color: var(--sheet-text);
 		outline: none;
 	}
 
 	.search-field input::placeholder {
-		color: var(--sheet-text-muted, #5c6669);
+		color: var(--sheet-text-muted);
 	}
 
 	.search-field input::-webkit-search-cancel-button {
@@ -324,9 +250,9 @@
 		justify-content: center;
 		width: 24px;
 		height: 24px;
-		border-radius: var(--radius-pill, 999px);
+		border-radius: var(--radius-pill);
 		background: rgba(27, 35, 38, 0.12);
-		color: var(--sheet-text, #1b2326);
+		color: var(--sheet-text);
 	}
 
 	.tabs-scroll {
@@ -345,10 +271,10 @@
 		flex-shrink: 0;
 		min-height: 34px;
 		padding: 0 12px;
-		border-radius: var(--radius-pill, 999px);
-		background: var(--sheet-surface, #eceae4);
-		border: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
-		color: var(--sheet-text-muted, #5c6669);
+		border-radius: var(--radius-pill);
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+		color: var(--sheet-text-muted);
 		font-size: 0.82rem;
 		font-weight: 500;
 		white-space: nowrap;
@@ -356,20 +282,16 @@
 	}
 
 	.tab-pill[aria-selected='true'] {
-		background: var(--sheet-text, #1b2326);
-		border-color: var(--sheet-text, #1b2326);
+		background: var(--sheet-text);
+		border-color: var(--sheet-text);
 		color: #ffffff;
 		font-weight: 600;
-	}
-
-	.browse-body {
-		padding: 6px 20px 22px;
 	}
 
 	.status-note {
 		padding: 36px 0;
 		text-align: center;
-		color: var(--sheet-text-muted, #5c6669);
+		color: var(--sheet-text-muted);
 		font-size: 0.92rem;
 	}
 
@@ -385,7 +307,7 @@
 		width: 100%;
 		min-height: 60px;
 		padding: 10px 4px;
-		border-bottom: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
+		border-bottom: 1px solid var(--sheet-hairline);
 		text-align: left;
 		transition: background-color 100ms ease;
 	}
@@ -408,7 +330,7 @@
 	.row-name {
 		font-size: 0.94rem;
 		font-weight: 600;
-		color: var(--sheet-text, #1b2326);
+		color: var(--sheet-text);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -416,9 +338,9 @@
 
 	.row-badge {
 		padding: 2px 6px;
-		border-radius: var(--radius-pill, 999px);
-		background: var(--sheet-surface, #eceae4);
-		color: var(--sheet-text-muted, #5c6669);
+		border-radius: var(--radius-pill);
+		background: var(--sheet-surface);
+		color: var(--sheet-text-muted);
 		font-size: 0.68rem;
 		font-weight: 600;
 		flex-shrink: 0;
@@ -427,13 +349,13 @@
 	.row-sub {
 		margin-top: 2px;
 		font-size: 0.78rem;
-		color: var(--sheet-text-muted, #5c6669);
+		color: var(--sheet-text-muted);
 	}
 
 	.row-be {
 		font-size: 0.9rem;
 		font-weight: 600;
-		color: var(--sheet-text, #1b2326);
+		color: var(--sheet-text);
 		white-space: nowrap;
 		flex-shrink: 0;
 	}

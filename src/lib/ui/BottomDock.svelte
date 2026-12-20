@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Search from 'lucide-svelte/icons/search';
 	import FoodIcon from './FoodIcon.svelte';
 
 	interface Props {
@@ -19,7 +20,7 @@
 		hidden = false,
 	}: Props = $props();
 
-	function handleShutterClick() {
+	function handleLabelScanClick() {
 		if (cameraReady) {
 			onCapture();
 		} else {
@@ -51,7 +52,7 @@
 			class="dock-side-action dock-center"
 			aria-label="Etikett oder Barcode scannen"
 			tabindex={hidden ? -1 : 0}
-			onclick={handleShutterClick}
+			onclick={handleLabelScanClick}
 		>
 			<span class="dock-glass-circle" aria-hidden="true">
 				<FoodIcon kind="barcode" size={20} />
@@ -66,19 +67,7 @@
 			onclick={onOpenSearch}
 		>
 			<span class="dock-glass-circle" aria-hidden="true">
-				<svg
-					width="20"
-					height="20"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<circle cx="11" cy="11" r="6.5" />
-					<path d="m16 16 4 4" />
-				</svg>
+				<Search size={20} strokeWidth={1.5} />
 			</span>
 			<span class="dock-label">Suche / BLS</span>
 		</button>

@@ -12,34 +12,24 @@ import type {
   VisionModelVariant,
 } from '../../types/index.ts';
 
-const MODEL_URLS: Record<VisionModelVariant, { key: string; url: string }> = {
-  fp32: {
-    key: 'mobileclip2-s0-vision-fp32.onnx',
-    url: 'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model.onnx',
-  },
-  int8: {
-    key: 'mobileclip2-s0-vision-int8.onnx',
-    url: 'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model_quantized.onnx',
-  },
-};
+const MODEL_SPEC = {
+  key: 'mobileclip2-s0-vision-fp32.onnx',
+  url: 'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model.onnx',
+} as const;
 
 const EMBEDDINGS_URL = '/models/food-embeddings.json';
 const SOFTMAX_LOGIT_SCALE = 20;
 
-export type VisionWorkerRequest =
-  | {
-      type: 'infer';
-      requestId: number;
-      backend: ExecutionBackend;
-      variant: VisionModelVariant;
-      chwBuffer: ArrayBuffer;
-      imageSize: number;
-      enabledPacks?: FoodPackId[];
-      silentProgress?: boolean;
-    }
-  | {
-      type: 'dispose';
-    };
+export interface VisionWorkerRequest {
+  type: 'infer';
+  requestId: number;
+  backend: ExecutionBackend;
+  variant?: VisionModelVariant;
+  chwBuffer: ArrayBuffer;
+  imageSize: number;
+  enabledPacks?: FoodPackId[];
+  silentProgress?: boolean;
+}
 
 export type VisionWorkerResponse =
   | {
@@ -69,9 +59,6 @@ export type VisionWorkerResponse =
       type: 'error';
       requestId: number;
       message: string;
-    }
-  | {
-      type: 'disposed';
     };
 
 let embeddingsPromise: Promise<FoodEmbeddingsFile> | null = null;
@@ -140,7 +127,6 @@ function hasWebGpuInWorker(): boolean {
 
 async function ensureSession(
   requestId: number,
-  variant: VisionModelVariant,
   backend: ExecutionBackend,
   silentProgress = false
 ): Promise<{
@@ -154,7 +140,7 @@ async function ensureSession(
 }> {
   configureOrt(ortWasm);
 
-  const desiredKey = `${variant}:${backend}`;
+  const desiredKey = `fp32:${backend}`;
   if (currentSession && currentKey === desiredKey && currentBackend) {
     return {
       ortInstance: currentOrt,
@@ -169,12 +155,11 @@ async function ensureSession(
   // Always release previous session to stay within iOS Jetsam limits
   await releaseSession();
 
-  const modelSpec = MODEL_URLS[variant];
   let lastProgressPct = -1;
   let lastProgressAt = 0;
   const { buffer, fromCache, downloadMs } = await fetchModelWithCache(
-    modelSpec.key,
-    modelSpec.url,
+    MODEL_SPEC.key,
+    MODEL_SPEC.url,
     (loaded, total) => {
       if (silentProgress) return;
       const ratio = total && total > 0 ? Math.min(1, loaded / total) : undefined;
@@ -190,7 +175,7 @@ async function ensureSession(
           type: 'progress',
           requestId,
           stage: 'download',
-          message: `Lade Vision-Modell (${variant.toUpperCase()}): ${mbLoaded}${mbTotal}`,
+          message: `Lade Vision-Modell (FP32): ${mbLoaded}${mbTotal}`,
           progress: ratio,
         });
       }
@@ -202,7 +187,7 @@ async function ensureSession(
       type: 'progress',
       requestId,
       stage: 'vision',
-      message: `Initialisiere Vision-Modell (${variant.toUpperCase()})…`,
+      message: 'Initialisiere Vision-Modell (FP32)…',
     });
   }
 
@@ -246,7 +231,7 @@ async function ensureSession(
   currentOrt = ortInstance;
   currentSession = session;
   currentBackend = actualBackend;
-  currentKey = `${variant}:${actualBackend}`;
+  currentKey = `fp32:${actualBackend}`;
 
   return {
     ortInstance,
@@ -299,18 +284,11 @@ function post(message: VisionWorkerResponse): void {
 }
 
 async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
-  if (msg.type === 'dispose') {
-    await releaseSession();
-    post({ type: 'disposed' });
-    return;
-  }
-
   if (msg.type !== 'infer') return;
 
   const {
     requestId,
     backend,
-    variant,
     chwBuffer,
     imageSize,
     enabledPacks,
@@ -321,17 +299,6 @@ async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
     const totalInitStart = performance.now();
     const embeddings = await loadEmbeddings();
 
-    const desiredKey = `${variant}:${backend}`;
-    const needsSessionInit = !(currentSession && currentKey === desiredKey && currentBackend);
-    if (!silentProgress && needsSessionInit) {
-      post({
-        type: 'progress',
-        requestId,
-        stage: 'vision',
-        message: 'Initialisiere Vision-Modell…',
-      });
-    }
-
     const {
       ortInstance,
       session,
@@ -340,7 +307,7 @@ async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
       fromCache,
       modelDownloadMs,
       isColdStart,
-    } = await ensureSession(requestId, variant, backend, silentProgress);
+    } = await ensureSession(requestId, backend, silentProgress);
 
     const initElapsedMs = Math.max(0, Math.round(performance.now() - totalInitStart - modelDownloadMs));
 

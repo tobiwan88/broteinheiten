@@ -1,5 +1,6 @@
 import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
 import type { OcrNutritionResult } from '../../types/index.ts';
+import { drawScaledToCanvas, releaseCanvas } from './image.ts';
 import { parseNutritionText } from './nutritionParser.ts';
 
 // Verified HTTP 200 (deu ~854 KB, eng ~1.98 MB, rus ~1.55 MB)
@@ -65,51 +66,16 @@ async function getOcrWorker(includeRussian = false): Promise<TesseractWorker> {
  * Kontrast-Boost für kleine Nährwerttabellen und gibt die Canvas sofort frei.
  */
 async function preprocessForOcr(file: Blob): Promise<Blob> {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    canvas.width = 0;
-    canvas.height = 0;
-    return file;
-  }
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
-    let w: number;
-    let h: number;
+    const drawn = await drawScaledToCanvas(file, MAX_OCR_DIMENSION, {
+      willReadFrequently: true,
+    });
+    canvas = drawn.canvas;
+    const { ctx, drawWidth, drawHeight } = drawn;
 
-    if (typeof createImageBitmap === 'function') {
-      const bitmap = await createImageBitmap(file);
-      try {
-        const scale = Math.min(1, MAX_OCR_DIMENSION / Math.max(bitmap.width, bitmap.height));
-        w = Math.max(1, Math.round(bitmap.width * scale));
-        h = Math.max(1, Math.round(bitmap.height * scale));
-        canvas.width = w;
-        canvas.height = h;
-        ctx.drawImage(bitmap, 0, 0, w, h);
-      } finally {
-        bitmap.close();
-      }
-    } else {
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('Bild konnte nicht geladen werden.'));
-          el.src = url;
-        });
-        const scale = Math.min(1, MAX_OCR_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight));
-        w = Math.max(1, Math.round(img.naturalWidth * scale));
-        h = Math.max(1, Math.round(img.naturalHeight * scale));
-        canvas.width = w;
-        canvas.height = h;
-        ctx.drawImage(img, 0, 0, w, h);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-
-    const imageData = ctx.getImageData(0, 0, w, h);
+    const imageData = ctx.getImageData(0, 0, drawWidth, drawHeight);
     const data = imageData.data;
     const contrast = 1.28;
 
@@ -127,15 +93,14 @@ async function preprocessForOcr(file: Blob): Promise<Blob> {
     ctx.putImageData(imageData, 0, 0);
 
     const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/png');
+      canvas?.toBlob((b) => resolve(b), 'image/png');
     });
 
     return blob ?? file;
   } catch {
     return file;
   } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvas(canvas);
   }
 }
 
@@ -167,6 +132,7 @@ export function runOcr(
         kcalPer100g: parsed.kcalPer100g,
         servingGrams: parsed.servingGrams,
         khPerServing: parsed.khPerServing,
+        isLiquid: parsed.isLiquid,
         confidence:
           typeof result.data.confidence === 'number'
             ? Math.round(result.data.confidence)

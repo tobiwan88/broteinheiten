@@ -97,6 +97,7 @@ export interface OcrNutritionResult {
   kcalPer100g?: number;
   servingGrams?: number;
   khPerServing?: number;
+  isLiquid?: boolean;
   confidence?: number;
   detectedLines: string[];
   warnings: string[];
@@ -275,6 +276,7 @@ export type ConfirmationSubject =
       khPer100g: number;
       sugarPer100g?: number;
       servingGrams?: number;
+      isLiquid?: boolean;
       barcode?: string;
       imageUrl?: string;
     };
