@@ -9,3 +9,5 @@ public/wasm/
 playwright-report/
 test-results/
 blob-report/
+.vercel
+.env*
