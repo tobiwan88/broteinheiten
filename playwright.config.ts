@@ -21,7 +21,7 @@ export default defineConfig({
     video: 'off',
   },
   webServer: {
-    command: `npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort`,
+    command: `npm run ${process.env.BE_PRODUCTION_TEST ? 'preview' : 'dev'} -- --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: BASE_URL,
     reuseExistingServer: false,
     timeout: 60_000,

@@ -14,7 +14,7 @@ import { DEFAULT_ENABLED_PACKS, normalizeEnabledPacks } from '../catalog/foods.t
 import { markInferenceEnd, markInferenceStart, recordBenchmark } from '../observability/diagnostics.ts';
 import { startSpan } from '../observability/spans.ts';
 import { runPrecheck } from './precheck.ts';
-import { runVision, terminateVisionWorker } from './vision.ts';
+import { prepareVisionModel, runLiveVisionFrame, runVision, terminateVisionWorker } from './vision.ts';
 
 let ocrModulePromise: Promise<typeof import('./ocr.ts')> | null = null;
 
@@ -47,6 +47,41 @@ function enqueueExclusiveMl<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// Live frames and offline setup may sit on a 43 MB model download. A text scan
+// must not wait for that: it stops the running task and skips the queued ones.
+let ocrRequests = 0;
+let preemptibleRunning = false;
+
+function enqueuePreemptibleMl<T>(task: () => Promise<T>, skipped: () => T): Promise<T> {
+  const seenOcrRequests = ocrRequests;
+  return enqueueExclusiveMl(async () => {
+    await terminateOcrIfLoaded();
+    if (seenOcrRequests !== ocrRequests) return skipped();
+    preemptibleRunning = true;
+    try {
+      return await task();
+    } finally {
+      preemptibleRunning = false;
+    }
+  });
+}
+
+export function prepareOfflineModel(onProgress: (progress: number) => void): Promise<void> {
+  return enqueuePreemptibleMl(
+    () => prepareVisionModel(onProgress),
+    () => {
+      throw new Error('Vision-Worker wurde beendet.');
+    }
+  );
+}
+
+export function runExclusiveLiveFrame(...args: Parameters<typeof runLiveVisionFrame>) {
+  return enqueuePreemptibleMl(
+    () => runLiveVisionFrame(...args),
+    () => null
+  );
+}
+
 function runExclusiveVision(
   file: Blob,
   options: { variant: VisionModelVariant; backend: ExecutionBackend; enabledPacks: FoodPackId[] },
@@ -64,6 +99,8 @@ function runExclusiveOcr(
   includeRussian: boolean,
   onProgress?: (p: AnalysisProgress) => void
 ): Promise<OcrNutritionResult> {
+  ocrRequests += 1;
+  if (preemptibleRunning) terminateVisionWorker();
   return enqueueExclusiveMl(async () => {
     // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
     terminateVisionWorker();

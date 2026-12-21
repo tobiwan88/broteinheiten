@@ -3,7 +3,8 @@
 import type * as OrtModule from 'onnxruntime-web';
 import * as ortWasm from 'onnxruntime-web/wasm';
 import { DEFAULT_ENABLED_PACKS, getVisionFoodsByPacks } from '../catalog/foods.ts';
-import { fetchModelWithCache } from './cache.ts';
+import { fetchModelWithCache, getModelCacheStatus } from './cache.ts';
+import { MODEL_SPEC, hasVisionModel } from './visionModel.ts';
 import type {
   ExecutionBackend,
   FoodEmbeddingsFile,
@@ -12,15 +13,10 @@ import type {
   VisionModelVariant,
 } from '../../types/index.ts';
 
-const MODEL_SPEC = {
-  key: 'mobileclip2-s0-vision-fp32.onnx',
-  url: 'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model.onnx',
-} as const;
-
 const EMBEDDINGS_URL = '/models/food-embeddings.json';
 const SOFTMAX_LOGIT_SCALE = 20;
 
-export interface VisionWorkerRequest {
+export type VisionWorkerRequest = { type: 'prepare'; requestId: number } | {
   type: 'infer';
   requestId: number;
   backend: ExecutionBackend;
@@ -29,9 +25,10 @@ export interface VisionWorkerRequest {
   imageSize: number;
   enabledPacks?: FoodPackId[];
   silentProgress?: boolean;
-}
+};
 
 export type VisionWorkerResponse =
+  | { type: 'prepared'; requestId: number }
   | {
       type: 'progress';
       requestId: number;
@@ -284,7 +281,28 @@ function post(message: VisionWorkerResponse): void {
 }
 
 async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
-  if (msg.type !== 'infer') return;
+  if (msg.type === 'prepare') {
+    // The same queue serializes live inference and setup. Check metadata after
+    // any pending inference, without reading an already cached 43 MB file.
+    const { requestId } = msg;
+    try {
+      if (!hasVisionModel(await getModelCacheStatus())) {
+        let lastPercent = -1;
+        await fetchModelWithCache(MODEL_SPEC.key, MODEL_SPEC.url, (loaded, total) => {
+          if (!total) return;
+          const percent = Math.floor(100 * loaded / total);
+          if (percent === lastPercent) return;
+          lastPercent = percent;
+          post({ type: 'progress', stage: 'download', requestId, progress: loaded / total,
+            message: 'Vision-Modell laden …' });
+        });
+      }
+      post({ type: 'prepared', requestId });
+    } catch (error) {
+      post({ type: 'error', requestId, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
 
   const {
     requestId,

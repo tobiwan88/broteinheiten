@@ -197,7 +197,7 @@ test('4. Fullscreen-Live-Kamera, Live-Pills & Labor-Panel (Spans & Cache)', asyn
       })
     ).toBeVisible({ timeout: 150_000 });
 
-    // Sheet schließen, um Labor-Button in TopOverlay zu öffnen
+    // Sheet schließen und Einstellungen öffnen
     await page.keyboard.press('Escape');
   } else {
     // Fallback für WebKit headless (ohne Fake-Kamera): kurzes Foto analysieren
@@ -206,7 +206,8 @@ test('4. Fullscreen-Live-Kamera, Live-Pills & Labor-Panel (Spans & Cache)', asyn
     await page.keyboard.press('Escape');
   }
 
-  // Labor-Panel über TopOverlay öffnen
+  // Technische Diagnose liegt in den Einstellungen.
+  await page.getByRole('button', { name: 'Sprache & Installation' }).click();
   await page.getByRole('button', { name: /Labor öffnen/ }).click();
   const dialog = page.getByRole('dialog', { name: /Labor & Diagnose/ });
   await expect(dialog).toBeVisible();

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/state/i18n.ts';
 	import Globe from 'lucide-svelte/icons/globe';
-	import FlaskConical from 'lucide-svelte/icons/flask-conical';
 	import ImageIcon from 'lucide-svelte/icons/image';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { UnitMode } from '#lib/types/index.ts';
@@ -9,13 +8,12 @@
 	interface Props {
 		onUploadFile: (file: File) => void;
 		onOpenPreferences: () => void;
-		onOpenLab: () => void;
 		hidden?: boolean;
 	}
 
 	const UNIT_OPTIONS: readonly UnitMode[] = ['BE', 'KE'];
 
-	let { onUploadFile, onOpenPreferences, onOpenLab, hidden = false }: Props = $props();
+	let { onUploadFile, onOpenPreferences, hidden = false }: Props = $props();
 
 	let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -69,16 +67,6 @@
 			>
 				<ImageIcon size={18} strokeWidth={1.5} aria-hidden="true" />
 			</button>
-
-			<button
-				type="button"
-				class="glass-icon-btn"
-				aria-label={t('Labor öffnen')}
-				tabindex={hidden ? -1 : 0}
-				onclick={onOpenLab}
-			>
-				<FlaskConical size={18} strokeWidth={1.5} aria-hidden="true" />
-			</button>
 		</div>
 	</div>
 
@@ -117,7 +105,7 @@
 		min-height: 48px;
 		padding: 5px 6px;
 		display: grid;
-		grid-template-columns: auto 1fr auto;
+		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
 		gap: 8px;
 		border-radius: var(--radius-pill);
@@ -207,7 +195,7 @@
 		outline-offset: 2px;
 	}
 
-	@media (max-width: 364px) {
+	@media (max-width: 324px) {
 		.top-title { display: none; }
 		.actions-slot { grid-column: 3; }
 	}

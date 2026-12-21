@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { untrack, type Snippet } from 'svelte';
 	import { t, decimal } from '#lib/state/i18n.ts';
+	import Plus from 'lucide-svelte/icons/plus';
 	import Search from 'lucide-svelte/icons/search';
+	import DeletableRow from './DeletableRow.svelte';
 	import X from 'lucide-svelte/icons/x';
 	import {
 		calculateCarbs,
@@ -14,10 +17,16 @@
 	} from '#lib/core/catalog/bls.ts';
 	import { FOOD_MAP, getFoodsByPacks } from '#lib/core/catalog/foods.ts';
 	import { normalizeSearchText, scoreFuzzyMatch } from '#lib/core/catalog/fuzzy.ts';
+	import {
+		customFoodsStore,
+		customFoodToFoodItem,
+		type CustomFoodEntry,
+	} from '#lib/state/customFoods.svelte.ts';
 	import { favoritesStore, type FavoriteEntry } from '#lib/state/favorites.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { BlsEntry, FoodCategory, FoodItem } from '#lib/types/index.ts';
 	import BottomSheet from './BottomSheet.svelte';
+	import CustomFoodForm from './CustomFoodForm.svelte';
 	import FoodIcon from './FoodIcon.svelte';
 
 	export type BrowseTab = 'all' | FoodCategory | 'bls';
@@ -27,6 +36,7 @@
 		initialTab?: BrowseTab;
 		onClose: () => void;
 		onPickFood: (food: FoodItem) => void;
+		savedMeals?: Snippet;
 	}
 
 	const TABS: { id: BrowseTab; label: string }[] = [
@@ -48,10 +58,11 @@
 		isBls: boolean;
 	}
 
-	let { open, initialTab = 'all', onClose, onPickFood }: Props = $props();
+	let { open, initialTab = 'all', onClose, onPickFood, savedMeals }: Props = $props();
 
 	let activeTab = $state<BrowseTab>('all');
 	let query = $state('');
+	let showCustomForm = $state(false);
 	let blsEntries = $state<BlsEntry[]>([]);
 	let blsLoading = $state(false);
 	let blsAttempted = $state(false);
@@ -60,10 +71,21 @@
 	let dialogTitle = $derived(activeTab === 'getraenke' ? t('Getränk wählen') : t('Kategorien & BLS 4.0'));
 
 	$effect(() => {
-		if (!open) return;
+		if (!open) {
+			showCustomForm = false;
+			return;
+		}
 		activeTab = initialTab;
 		query = '';
-		if (!blsAttempted && !blsLoading) {
+		showCustomForm = false;
+	});
+
+	// Separate and untracked: a finished or failed load must neither reset the
+	// sheet (losing form input) nor retry until the sheet is opened again.
+	$effect(() => {
+		if (!open) return;
+		untrack(() => {
+			if (blsAttempted || blsLoading) return;
 			blsLoading = true;
 			void loadBlsCatalog()
 				.then((entries) => {
@@ -75,7 +97,7 @@
 				.finally(() => {
 					blsLoading = false;
 				});
-		}
+		});
 	});
 
 	let searchableBls = $derived(blsEntries.map((entry) => ({
@@ -141,6 +163,36 @@
 		}))
 	);
 
+	let customRows = $derived.by(() => {
+		if (activeTab !== 'all') return [];
+		const normQ = normalizeSearchText(query);
+		const matched = !normQ
+			? customFoodsStore.entries
+			: customFoodsStore.entries
+					.map((entry) => ({
+						entry,
+						score: scoreFuzzyMatch(query, entry.name),
+					}))
+					.filter((item) => item.score > 0)
+					.sort((a, b) => b.score - a.score || b.entry.createdAt - a.entry.createdAt)
+					.map((item) => item.entry);
+
+		return matched.map((entry) => {
+			const food = customFoodToFoodItem(entry);
+			return {
+				entry,
+				food,
+				meta: estimateFoodUnits(food, unitMode),
+			};
+		});
+	});
+
+	let showSavedMeals = $derived(
+		Boolean(savedMeals) && activeTab === 'all' && query.trim() === '' && !showCustomForm
+	);
+
+	let showCustomSectionHeading = $derived(query.trim() === '' && customRows.length > 0);
+
 	let showFavorites = $derived(
 		query.trim() === '' && activeTab !== 'bls' && favoritesStore.top.length > 0
 	);
@@ -183,6 +235,11 @@
 		handleSelect(favoriteToFoodItem(favorite));
 	}
 
+	function handleSaveCustomFood(entry: CustomFoodEntry) {
+		showCustomForm = false;
+		handleSelect(customFoodToFoodItem(entry));
+	}
+
 	function handleSelect(food: FoodItem) {
 		onPickFood(food);
 		onClose();
@@ -193,101 +250,164 @@
 	{open}
 	variant="modal"
 	label={dialogTitle}
-	title={dialogTitle}
+	title={showCustomForm ? t('Eigenes Lebensmittel') : dialogTitle}
 	closeLabel={t('Suche schließen')}
-	height="min(64dvh, 560px)"
+	height={showCustomForm ? undefined : 'min(64dvh, 560px)'}
 	{onClose}
 >
-	{#if activeTab === 'bls' && blsLoading}
-		<p class="status-note">{t('BLS 4.0 wird geladen…')}</p>
-	{:else if rows.length === 0}
-		<p class="status-note">
-			{t('Keine Treffer')}{#if query} {t('für')} „{query}“{/if}.
-		</p>
+	{#if showCustomForm}
+		<CustomFoodForm
+			initialName={query.trim()}
+			onSave={handleSaveCustomFood}
+			onCancel={() => (showCustomForm = false)}
+		/>
 	{:else}
-		{#if showFavorites}
-			<div class="fav-section">
-				<p class="fav-heading">{t('Oft gegessen')}</p>
+		{#if showSavedMeals && savedMeals}
+			{@render savedMeals()}
+		{/if}
+		{#if activeTab === 'bls' && blsLoading}
+			<p class="status-note">{t('BLS 4.0 wird geladen…')}</p>
+		{:else if customRows.length === 0 && displayRows.length === 0}
+			<p class="status-note">
+				{t('Keine Treffer')}{#if query} {t('für')} „{query}“{/if}.
+			</p>
+		{:else}
+			{#if showFavorites}
+				<div class="fav-section">
+					<p class="fav-heading">{t('Oft gegessen')}</p>
+					<div class="browse-list">
+						{#each favoriteRows as row (row.favorite.id)}
+							<button
+								type="button"
+								class="browse-row"
+								onclick={() => handleSelectFavorite(row.favorite)}
+							>
+								<FoodIcon category={row.favorite.category} size={20} slot={true} />
+								<div class="row-main">
+									<div class="row-title-line">
+										<span class="row-name">
+											{t(row.favorite.name)}
+										</span>
+										{#if row.favorite.source === 'bls'}
+											<span class="row-badge">BLS 4.0</span>
+										{/if}
+									</div>
+									<div class="row-sub tabular">
+										{row.favorite.defaultGrams} {row.unitText} · {decimal(row.favorite.carbsPer100g)} g {t('KH')}/100 {row.unitText}
+									</div>
+								</div>
+								<span class="row-be tabular">~{decimal(row.units)} {unitMode}</span>
+							</button>
+						{/each}
+					</div>
+				</div>
+			{/if}
+			{#if customRows.length > 0}
+				<div class={showCustomSectionHeading ? 'fav-section' : undefined} data-testid="custom-food-list">
+					{#if showCustomSectionHeading}
+						<p class="fav-heading">{t('Eigene Lebensmittel')}</p>
+					{/if}
+					<div class="browse-list">
+						{#each customRows as row (row.entry.id)}
+							<div class="browse-row-wrap" data-custom-food-id={row.entry.id}>
+								<DeletableRow
+									name={row.entry.name}
+									label={t('Eigenes Lebensmittel löschen')}
+									onDelete={() => customFoodsStore.remove(row.entry.id)}
+								>
+									<button
+										type="button"
+										class="browse-row browse-row-select"
+										onclick={() => handleSelect(row.food)}
+									>
+										<FoodIcon kind="food" size={20} slot={true} />
+										<div class="row-main">
+											<div class="row-title-line">
+												<span class="row-name">{row.entry.name}</span>
+												<span class="row-badge">{t('Eigenes')}</span>
+											</div>
+											<div class="row-sub tabular">
+												{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.entry.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
+											</div>
+										</div>
+										<span class="row-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
+									</button>
+								</DeletableRow>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
+			{#if displayRows.length > 0}
 				<div class="browse-list">
-					{#each favoriteRows as row (row.favorite.id)}
-						<button
-							type="button"
-							class="browse-row"
-							onclick={() => handleSelectFavorite(row.favorite)}
-						>
-							<FoodIcon category={row.favorite.category} size={20} slot={true} />
+					{#each displayRows as row (row.key)}
+						<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
+							<FoodIcon category={row.food.category} size={20} slot={true} />
 							<div class="row-main">
 								<div class="row-title-line">
-									<span class="row-name">{t(row.favorite.name)}</span>
-									{#if row.favorite.source === 'bls'}
+									<span class="row-name">{t(row.food.nameDe)}</span>
+									{#if row.isBls}
 										<span class="row-badge">BLS 4.0</span>
 									{/if}
 								</div>
 								<div class="row-sub tabular">
-									{row.favorite.defaultGrams} {row.unitText} · {decimal(row.favorite.carbsPer100g)} g {t('KH')}/100 {row.unitText}
+									{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.food.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
 								</div>
 							</div>
-							<span class="row-be tabular">~{decimal(row.units)} {unitMode}</span>
+							<span class="row-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
 						</button>
 					{/each}
 				</div>
-			</div>
+			{/if}
 		{/if}
-		<div class="browse-list">
-			{#each displayRows as row (row.key)}
-				<button type="button" class="browse-row" onclick={() => handleSelect(row.food)}>
-					<FoodIcon category={row.food.category} size={20} slot={true} />
-					<div class="row-main">
-						<div class="row-title-line">
-							<span class="row-name">{t(row.food.nameDe)}</span>
-							{#if row.isBls}
-								<span class="row-badge">BLS 4.0</span>
-							{/if}
-						</div>
-						<div class="row-sub tabular">
-							{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.food.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
-						</div>
-					</div>
-					<span class="row-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
-				</button>
-			{/each}
-		</div>
 	{/if}
 
 	{#snippet footer()}
-		<div class="tabs-scroll" role="tablist" aria-label={t('Kategorien')}>
-			{#each TABS as tab (tab.id)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={activeTab === tab.id}
-					class="tab-pill"
-					onclick={() => (activeTab = tab.id)}
-				>
-					{t(tab.label)}
-				</button>
-			{/each}
-		</div>
+		{#if !showCustomForm}
+			<div class="tabs-scroll" role="tablist" aria-label={t('Kategorien')}>
+				{#each TABS as tab (tab.id)}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={activeTab === tab.id}
+						class="tab-pill"
+						onclick={() => (activeTab = tab.id)}
+					>
+						{t(tab.label)}
+					</button>
+				{/each}
+			</div>
 
-		<div class="search-field">
-			<Search size={16} />
-			<input
-				type="search"
-				aria-label={t('Lebensmittel oder Getränke suchen')}
-				placeholder={t('Suchen (z. B. Apfelschorle, Pumpernickel)…')}
-				bind:value={query}
-			/>
-			{#if query}
-				<button
-					type="button"
-					class="search-clear"
-					aria-label={t('Suche leeren')}
-					onclick={() => (query = '')}
-				>
-					<X size={14} />
-				</button>
-			{/if}
-		</div>
+			<div class="search-field">
+				<Search size={16} />
+				<input
+					type="search"
+					aria-label={t('Lebensmittel oder Getränke suchen')}
+					placeholder={t('Suchen (z. B. Apfelschorle, Pumpernickel)…')}
+					bind:value={query}
+				/>
+				{#if query}
+					<button
+						type="button"
+						class="search-clear"
+						aria-label={t('Suche leeren')}
+						onclick={() => (query = '')}
+					>
+						<X size={14} />
+					</button>
+				{/if}
+			</div>
+
+			<button
+				type="button"
+				class="custom-food-trigger"
+				data-testid="custom-food-open-btn"
+				onclick={() => (showCustomForm = true)}
+			>
+				<Plus size={14} />
+				<span>{t('Eigenes Lebensmittel')}</span>
+			</button>
+		{/if}
 	{/snippet}
 </BottomSheet>
 
@@ -453,5 +573,37 @@
 		color: var(--sheet-text);
 		white-space: nowrap;
 		flex-shrink: 0;
+	}
+
+	.browse-row-wrap {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		border-bottom: 1px solid var(--sheet-hairline);
+	}
+
+	.browse-row-select {
+		flex: 1;
+		min-width: 0;
+		border-bottom: 0;
+	}
+
+	.custom-food-trigger {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 6px;
+		border-radius: 10px;
+		font-size: 0.82rem;
+		font-weight: 500;
+		color: var(--sheet-text-muted);
+		transition: background-color 120ms ease, color 120ms ease;
+	}
+
+	.custom-food-trigger:hover {
+		background: rgba(27, 35, 38, 0.05);
+		color: var(--sheet-text);
 	}
 </style>

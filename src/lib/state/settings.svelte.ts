@@ -8,6 +8,9 @@ import type {
 } from '../types/index.ts';
 
 export type Language = 'de' | 'en' | 'ru';
+export type LanguageMode = 'auto' | Language;
+
+const SUPPORTED_LANGUAGES = ['de', 'en', 'ru'] as const;
 
 const STORAGE_KEYS = {
 	language: 'be_language',
@@ -19,6 +22,33 @@ const STORAGE_KEYS = {
 } as const;
 
 const hasBrowser = (): boolean => typeof window !== 'undefined';
+
+export function detectDeviceLanguage(
+	languages?: readonly string[],
+	fallbackLanguage?: string
+): Language {
+	const candidates = [
+		...(languages ?? []),
+		...(fallbackLanguage ? [fallbackLanguage] : []),
+	];
+	for (const raw of candidates) {
+		if (!raw) continue;
+		const base = raw.trim().toLowerCase().split(/[-_]/)[0];
+		if (base === 'de' || base === 'en' || base === 'ru') {
+			return base;
+		}
+	}
+	return 'de';
+}
+
+function getBrowserLanguage(): Language {
+	if (!hasBrowser()) return 'de';
+	try {
+		return detectDeviceLanguage(navigator.languages, navigator.language);
+	} catch {
+		return 'de';
+	}
+}
 
 function readStoredEnum<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
 	if (!hasBrowser()) return fallback;
@@ -67,16 +97,44 @@ function writeStorage(key: string, value: string): void {
 	}
 }
 
+function removeStorage(key: string): void {
+	if (!hasBrowser()) return;
+	try {
+		window.localStorage.removeItem(key);
+	} catch {
+		// Ignore private mode errors
+	}
+}
+
 export class SettingsStore {
 	language = $state<Language>('de');
+	languageMode = $state<LanguageMode>('auto');
 
-	loadLanguage() {
-		this.language = readStoredEnum(STORAGE_KEYS.language, ['de', 'en', 'ru'] as const, 'de');
+	get isLanguageAuto(): boolean {
+		return this.languageMode === 'auto';
 	}
 
-	setLanguage(language: Language) {
+	loadLanguage(): void {
+		const stored = readStoredEnum<Language | ''>(STORAGE_KEYS.language, SUPPORTED_LANGUAGES, '');
+		if (stored) {
+			this.languageMode = stored;
+			this.language = stored;
+		} else {
+			this.languageMode = 'auto';
+			this.language = getBrowserLanguage();
+		}
+	}
+
+	setLanguage(language: Language): void {
+		this.languageMode = language;
 		this.language = language;
 		writeStorage(STORAGE_KEYS.language, language);
+	}
+
+	resetLanguageToAuto(): void {
+		this.languageMode = 'auto';
+		this.language = getBrowserLanguage();
+		removeStorage(STORAGE_KEYS.language);
 	}
 
 	unitMode = $state<UnitMode>(readStoredEnum(STORAGE_KEYS.unitMode, ['BE', 'KE'] as const, 'BE'));

@@ -16,6 +16,7 @@ npm run typecheck         # Alias for npm run check
 npm run lint              # ESLint (TS + Svelte + TDZ guard)
 npm run test              # Vitest unit tests (src/lib/core/__tests__/)
 npm run test:e2e          # Playwright E2E (Chrome + WebKit, real ONNX WASM + Tesseract OCR)
+npm run test:e2e:cold-start  # Production build: offline setup + cold offline launch
 npm run build             # Copy WASM assets + SvelteKit production build (adapter-vercel)
 npm run build:embeddings  # Recompute 512-dim MobileCLIP2-S0 embeddings -> static/models/food-embeddings.json
 npm run import:bls4       # Rebuild BLS 4.0 catalog -> static/data/bls4-catalog.json
@@ -30,9 +31,9 @@ npm run import:bls4       # Rebuild BLS 4.0 catalog -> static/data/bls4-catalog.
 6. **UI separation:** Svelte 5 runes only (`$props`, `$state`, `$derived`, `$effect`); no ML, cache, parser, or storage logic inside `src/lib/ui/`.
 
 ## Structure
-- **`src/lib/ui/`:** `CameraView` (live viewfinder + auto live recognition pills), `TopOverlay`, `BottomDock`, `BottomSheet` (shared modal/docked shell + Escape stack), `SuggestionsSheet`, `ResultSheet`, `BrowseSheet` (lazy BLS 4.0 + umlaut/fuzzy search), `MealSheet`, `ObservabilitySheet` (Labor), `FoodIcon`.
-- **`src/lib/state/`:** `settings.svelte.ts`, `meal.svelte.ts`, `session.svelte.ts`.
-- **`src/lib/core/`:** `be/calculator.ts`, `catalog/` (`foods`, `drinks`, `bls`, `meta`, `packs/`), `ml/` (`pipeline`, `vision`, `vision.worker`, `ocr`, `nutritionParser`, `barcode`, `off`, `image`, `precheck`, `cache`), `observability/` (`spans`, `vitals`, `diagnostics`).
+- **`src/lib/ui/`:** `CameraView` (live viewfinder + auto live recognition pills), `TopOverlay`, `BottomDock`, `BottomSheet` (shared modal/docked shell + Escape stack), `SuggestionsSheet`, `ResultSheet`, `BrowseSheet` (lazy BLS 4.0 + umlaut/fuzzy search), `MealSheet`, `SavedMeals`, `CustomFoodForm`, `DeletableRow`, `PreferencesSheet` (language, install, offline setup), `ObservabilitySheet` (Labor, opened from preferences), `FoodIcon`.
+- **`src/lib/state/`:** `settings.svelte.ts`, `meal.svelte.ts`, `session.svelte.ts`, `customFoods.svelte.ts`, `savedMeals.svelte.ts`, `offline.svelte.ts`, `*Messages.ts` (German source text → English, Russian).
+- **`src/lib/core/`:** `be/calculator.ts`, `catalog/` (`foods`, `drinks`, `bls`, `meta`, `packs/`), `ml/` (`pipeline`, `vision`, `vision.worker`, `visionModel`, `ocr`, `nutritionParser`, `barcode`, `off`, `image`, `precheck`, `cache`), `observability/` (`spans`, `vitals`, `diagnostics`).
 - **`src/routes/`:** `+layout.svelte`, `+page.svelte`, `api/health/+server.ts`, `api/barcode/[code]/+server.ts`.
-- **`static/`:** `icon.svg`, `manifest.webmanifest`, `sw.js`, `models/food-embeddings.json`, `data/bls4-catalog.json`, `ort/`, `wasm/zxing_reader.wasm`.
+- **`static/`:** `icon.svg`, `manifest.webmanifest`, `models/food-embeddings.json`, `data/bls4-catalog.json`, `ort/`, `wasm/zxing_reader.wasm`.
 - **Archive:** [docs/RESEARCH.md](docs/RESEARCH.md) · E2E fixture licenses: [e2e/fixtures/README.md](e2e/fixtures/README.md).

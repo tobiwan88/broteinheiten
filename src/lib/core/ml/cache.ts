@@ -1,7 +1,7 @@
 const OPFS_DIR_NAME = 'broteinheiten-models';
 const CACHE_API_NAME = 'broteinheiten-models-v1';
 const CACHE_URL_PREFIX = 'https://broteinheiten.local/models/';
-const FETCH_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 120_000;
 
 export interface CacheStatus {
   backend: 'opfs' | 'cache-api' | 'none';
@@ -44,13 +44,25 @@ async function getOpfsDir(create: boolean): Promise<FileSystemDirectoryHandle | 
   }
 }
 
+// Present while a model is being written: a worker can be terminated mid-write.
+const PARTIAL_SUFFIX = '.partial';
+
+async function isPartialWrite(dir: FileSystemDirectoryHandle, name: string): Promise<boolean> {
+  try {
+    await dir.getFileHandle(`${name}${PARTIAL_SUFFIX}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function readFromOpfs(key: string): Promise<ArrayBuffer | null> {
   const dir = await getOpfsDir(false);
   if (!dir) return null;
   try {
     const handle = await dir.getFileHandle(sanitizeKey(key), { create: false });
     const file = await handle.getFile();
-    if (file.size === 0) return null;
+    if (file.size === 0 || (await isPartialWrite(dir, sanitizeKey(key)))) return null;
     return await file.arrayBuffer();
   } catch {
     return null;
@@ -68,9 +80,11 @@ type OpfsFileHandleWithSync = FileSystemFileHandle & {
   createSyncAccessHandle?: () => Promise<SyncAccessHandleLike>;
 };
 
-async function writeBufferToOpfs(key: string, data: Uint8Array<ArrayBuffer>): Promise<boolean> {
-  const dir = await getOpfsDir(true);
-  if (!dir) return false;
+async function writeOpfsFile(
+  dir: FileSystemDirectoryHandle,
+  key: string,
+  data: Uint8Array<ArrayBuffer>
+): Promise<boolean> {
   let handle: OpfsFileHandleWithSync;
   try {
     handle = (await dir.getFileHandle(sanitizeKey(key), { create: true })) as OpfsFileHandleWithSync;
@@ -84,7 +98,9 @@ async function writeBufferToOpfs(key: string, data: Uint8Array<ArrayBuffer>): Pr
     try {
       syncHandle = await handle.createSyncAccessHandle();
       syncHandle.truncate(0);
-      syncHandle.write(data, { at: 0 });
+      if (syncHandle.write(data, { at: 0 }) !== data.byteLength) {
+        throw new Error('Short write');
+      }
       syncHandle.flush();
       return true;
     } catch {
@@ -117,6 +133,20 @@ async function writeBufferToOpfs(key: string, data: Uint8Array<ArrayBuffer>): Pr
         // Ignore abort errors
       }
     }
+    return false;
+  }
+}
+
+async function writeBufferToOpfs(key: string, data: Uint8Array<ArrayBuffer>): Promise<boolean> {
+  const dir = await getOpfsDir(true);
+  if (!dir) return false;
+  const marker = `${sanitizeKey(key)}${PARTIAL_SUFFIX}`;
+  try {
+    await dir.getFileHandle(marker, { create: true });
+    if (!(await writeOpfsFile(dir, key, data))) return false;
+    await dir.removeEntry(marker);
+    return true;
+  } catch {
     return false;
   }
 }
@@ -292,6 +322,7 @@ async function listOpfsEntries(): Promise<{ name: string; bytes: number }[]> {
     if (typeof iterable.entries !== 'function') return [];
     for await (const [name, handle] of iterable.entries()) {
       if (handle.kind === 'file') {
+        if (name.endsWith(PARTIAL_SUFFIX) || (await isPartialWrite(dir, name))) continue;
         const file = await (handle as FileSystemFileHandle).getFile();
         entries.push({ name, bytes: file.size });
       }
@@ -331,7 +362,7 @@ async function listCacheApiEntries(): Promise<{ name: string; bytes: number }[]>
 }
 
 export async function getModelCacheStatus(): Promise<CacheStatus> {
-  const opfsEntries = await listOpfsEntries();
+  const opfsEntries = (await listOpfsEntries()).filter((entry) => entry.bytes > 0);
   if (opfsEntries.length > 0) {
     return {
       backend: 'opfs',
