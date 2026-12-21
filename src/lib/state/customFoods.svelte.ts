@@ -42,6 +42,8 @@ export function parseCarbsInput(raw: string): number | null {
 export function parsePortionInput(raw: string): number | null {
 	const cleaned = raw.trim();
 	if (!cleaned || !DECIMAL_PATTERN.test(cleaned)) return null;
+	// "1.000" means a thousand to the writer, not one gram.
+	if (/[.,]\d{3}$/.test(cleaned)) return null;
 	const num = Number(cleaned.replace(',', '.'));
 	if (!Number.isFinite(num) || num <= 0 || num > MAX_PORTION_GRAMS) return null;
 	const rounded = Math.round(num);

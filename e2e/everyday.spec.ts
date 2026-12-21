@@ -161,3 +161,29 @@ test('blocked storage never reports a successful save', async ({ page }) => {
 	await expect(page.getByRole('alert')).toHaveText('Speichern nicht möglich.');
 	await expect(page.locator('.entry-row')).toHaveCount(1);
 });
+
+test.describe('BLS catalog unavailable', () => {
+	// Playwright can't intercept requests that go through the service worker
+	test.use({ serviceWorkers: 'block' });
+	test('custom food input survives the BLS catalog loading or failing', async ({ page }) => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let requests = 0;
+		await page.route('**/data/bls4-catalog.json', async (route) => {
+			requests += 1;
+			await held;
+			await route.fulfill({ status: 500 });
+		});
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Suche / BLS' }).tap();
+		await page.getByRole('button', { name: 'Eigenes Lebensmittel' }).tap();
+		await page.getByLabel('KH pro 100 g').fill('12');
+		const failed = page.waitForResponse('**/data/bls4-catalog.json');
+		release();
+		await failed;
+		await page.waitForTimeout(500);
+		await expect(page.getByLabel('KH pro 100 g')).toHaveValue('12');
+		// One attempt per opening, not a retry loop
+		expect(requests).toBeLessThanOrEqual(2);
+	});
+});

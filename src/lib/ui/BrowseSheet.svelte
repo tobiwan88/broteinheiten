@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { t, decimal } from '#lib/state/i18n.ts';
 	import Plus from 'lucide-svelte/icons/plus';
 	import Search from 'lucide-svelte/icons/search';
@@ -78,7 +78,14 @@
 		activeTab = initialTab;
 		query = '';
 		showCustomForm = false;
-		if (!blsAttempted && !blsLoading) {
+	});
+
+	// Separate and untracked: a finished or failed load must neither reset the
+	// sheet (losing form input) nor retry until the sheet is opened again.
+	$effect(() => {
+		if (!open) return;
+		untrack(() => {
+			if (blsAttempted || blsLoading) return;
 			blsLoading = true;
 			void loadBlsCatalog()
 				.then((entries) => {
@@ -90,7 +97,7 @@
 				.finally(() => {
 					blsLoading = false;
 				});
-		}
+		});
 	});
 
 	let searchableBls = $derived(blsEntries.map((entry) => ({

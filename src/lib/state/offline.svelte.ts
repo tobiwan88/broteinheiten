@@ -78,6 +78,21 @@ async function getShellCacheNames(): Promise<string[]> {
 	}
 }
 
+// Without an installed service worker and its precached page, cached data alone
+// cannot start the app offline.
+async function isAppShellReady(): Promise<boolean> {
+	try {
+		const registration = await navigator.serviceWorker?.getRegistration();
+		if (!registration?.active) return false;
+		for (const name of await getShellCacheNames()) {
+			if (await (await caches.open(name)).match('/')) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
 async function isUrlCached(url: string, bucket: 'catalog' | 'runtime'): Promise<boolean> {
 	if (!hasCacheApi()) return false;
 	try {
@@ -204,8 +219,9 @@ export class OfflineStore {
 		const seq = ++this.refreshSeq;
 		const ocrAssets = getOcrAssets();
 		try {
-			const [nextCache, catalogReady, wasmReady, ocrReady] = await Promise.all([
+			const [nextCache, shellReady, catalogReady, wasmReady, ocrReady] = await Promise.all([
 				getModelCacheStatus(),
+				isAppShellReady(),
 				areAllCached(CATALOG_ASSETS, 'catalog'),
 				areAllCached(WASM_ASSETS, 'runtime'),
 				areAllCached(ocrAssets, 'runtime'),
@@ -213,7 +229,7 @@ export class OfflineStore {
 			if (seq !== this.refreshSeq) return;
 			this.cacheStatus = nextCache;
 			this.readiness = {
-				catalog: catalogReady,
+				catalog: shellReady && catalogReady,
 				wasm: wasmReady,
 				ocr: ocrReady,
 				model: hasVisionModel(nextCache),
