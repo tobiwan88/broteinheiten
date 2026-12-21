@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { formatDecimalDe, getDefaultPortion } from '#lib/core/be/calculator.ts';
+	import { t, decimal, itemCount } from '#lib/state/i18n.ts';
+	import { getDefaultPortion } from '#lib/core/be/calculator.ts';
 	import { recordBenchmark } from '#lib/core/observability/diagnostics.ts';
 	import { favoritesStore } from '#lib/state/favorites.svelte.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
@@ -8,6 +9,7 @@
 	import type { ConfirmationSubject, FoodItem, MealEntry } from '#lib/types/index.ts';
 	import BrowseSheet, { type BrowseTab } from '#lib/ui/BrowseSheet.svelte';
 	import CameraView from '#lib/ui/CameraView.svelte';
+	import PreferencesSheet from '#lib/ui/PreferencesSheet.svelte';
 	import MealSheet from '#lib/ui/MealSheet.svelte';
 	import ObservabilitySheet from '#lib/ui/ObservabilitySheet.svelte';
 	import ResultSheet from '#lib/ui/ResultSheet.svelte';
@@ -16,13 +18,14 @@
 	let browseOpen = $state(false);
 	let browseTab = $state<BrowseTab>('all');
 	let mealOpen = $state(false);
+	let preferencesOpen = $state(false);
 	let labOpen = $state(false);
 	let toastMessage = $state<string | null>(null);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 	let liveBarcodeSeq = 0;
 
 	let hasActiveSheet = $derived(
-		sessionStore.step !== 'capture' || browseOpen || mealOpen || labOpen
+		sessionStore.step !== 'capture' || browseOpen || mealOpen || labOpen || preferencesOpen
 	);
 	let mealTotal = $derived(
 		settingsStore.unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe
@@ -172,7 +175,7 @@
 		const unitMode = settingsStore.unitMode;
 		const val = unitMode === 'BE' ? entry.be : entry.ke;
 		sessionStore.reset();
-		showToast(`${entry.name} (+${formatDecimalDe(val)} ${unitMode}) hinzugefügt`);
+		showToast(`${entry.source === 'barcode' ? entry.name : t(entry.name)} (+${decimal(val)} ${unitMode}) ${t('hinzugefügt')}`);
 	}
 
 	function handleAddMore() {
@@ -195,6 +198,7 @@
 		onLiveBarcode={handleLiveBarcode}
 		onOpenDrinks={() => openBrowse('getraenke')}
 		onOpenSearch={() => openBrowse('all')}
+		onOpenPreferences={() => (preferencesOpen = true)}
 		onOpenLab={() => (labOpen = true)}
 	/>
 
@@ -226,6 +230,7 @@
 	/>
 
 	<MealSheet open={mealOpen} onClose={() => (mealOpen = false)} />
+	<PreferencesSheet open={preferencesOpen} onClose={() => (preferencesOpen = false)} />
 	<ObservabilitySheet open={labOpen} onClose={() => (labOpen = false)} />
 
 	{#if mealStore.count > 0 && !hasActiveSheet}
@@ -234,7 +239,7 @@
 			class="camera-meal-pill tabular"
 			onclick={() => (mealOpen = true)}
 		>
-			Mahlzeit · {formatDecimalDe(mealTotal)} {settingsStore.unitMode} ({mealStore.count} {mealStore.count === 1 ? 'Teil' : 'Teile'})
+			{t('Mahlzeit')} · {decimal(mealTotal)} {settingsStore.unitMode} ({itemCount(mealStore.count)})
 		</button>
 	{/if}
 

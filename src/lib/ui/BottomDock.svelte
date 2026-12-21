@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/state/i18n.ts';
 	import Search from 'lucide-svelte/icons/search';
 	import FoodIcon from './FoodIcon.svelte';
 
@@ -31,7 +32,7 @@
 
 <nav
 	class={['bottom-dock', hidden && 'is-hidden']}
-	aria-label="Schnellaktionen"
+	aria-label={t('Schnellaktionen')}
 	aria-hidden={hidden}
 >
 	<div class="dock-inner">
@@ -44,20 +45,20 @@
 			<span class="dock-glass-circle" aria-hidden="true">
 				<FoodIcon kind="drink" size={21} />
 			</span>
-			<span class="dock-label">Getränk</span>
+			<span class="dock-label">{t('Getränk')}</span>
 		</button>
 
 		<button
 			type="button"
 			class="dock-side-action dock-center"
-			aria-label="Etikett oder Barcode scannen"
+			aria-label={t('Etikett oder Barcode scannen')}
 			tabindex={hidden ? -1 : 0}
 			onclick={handleLabelScanClick}
 		>
 			<span class="dock-glass-circle" aria-hidden="true">
 				<FoodIcon kind="barcode" size={20} />
 			</span>
-			<span class="dock-label">Etikett</span>
+			<span class="dock-label">{t('Etikett')}</span>
 		</button>
 
 		<button
@@ -69,7 +70,7 @@
 			<span class="dock-glass-circle" aria-hidden="true">
 				<Search size={20} strokeWidth={1.5} />
 			</span>
-			<span class="dock-label">Suche / BLS</span>
+			<span class="dock-label">{t('Suche / BLS')}</span>
 		</button>
 	</div>
 </nav>

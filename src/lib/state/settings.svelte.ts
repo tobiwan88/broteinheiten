@@ -7,7 +7,10 @@ import type {
 	VisionModelVariant,
 } from '../types/index.ts';
 
+export type Language = 'de' | 'en' | 'ru';
+
 const STORAGE_KEYS = {
+	language: 'be_language',
 	unitMode: 'be_unit_mode',
 	analysisMode: 'be_analysis_mode',
 	backend: 'be_execution_backend',
@@ -65,6 +68,17 @@ function writeStorage(key: string, value: string): void {
 }
 
 export class SettingsStore {
+	language = $state<Language>('de');
+
+	loadLanguage() {
+		this.language = readStoredEnum(STORAGE_KEYS.language, ['de', 'en', 'ru'] as const, 'de');
+	}
+
+	setLanguage(language: Language) {
+		this.language = language;
+		writeStorage(STORAGE_KEYS.language, language);
+	}
+
 	unitMode = $state<UnitMode>(readStoredEnum(STORAGE_KEYS.unitMode, ['BE', 'KE'] as const, 'BE'));
 	analysisMode = $state<AnalysisMode>(
 		readStoredEnum(STORAGE_KEYS.analysisMode, ['auto', 'label', 'food'] as const, 'auto')

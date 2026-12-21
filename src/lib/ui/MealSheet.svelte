@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { t, decimal } from '#lib/state/i18n.ts';
 	import Trash2 from 'lucide-svelte/icons/trash-2';
-	import { calculateUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
+	import { calculateUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
@@ -21,7 +22,7 @@
 	function formatTime(iso: string): string {
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return '';
-		return date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+		return date.toLocaleTimeString(settingsStore.language, { hour: '2-digit', minute: '2-digit' });
 	}
 
 	function getEntryCategory(entry: MealEntry) {
@@ -35,6 +36,7 @@
 	let entryRows = $derived(
 		mealStore.entries.map((entry) => ({
 			entry,
+			name: entry.source === 'barcode' ? entry.name : t(entry.name),
 			category: getEntryCategory(entry),
 			amountUnit: getEntryUnit(entry),
 		}))
@@ -44,25 +46,25 @@
 <BottomSheet
 	{open}
 	variant="modal"
-	label="Mahlzeit"
-	title={`Mahlzeit (${mealStore.count})`}
-	closeLabel="Mahlzeit schließen"
+	label={t('Mahlzeit')}
+	title={`${t('Mahlzeit')} (${mealStore.count})`}
+	closeLabel={t('Mahlzeit schließen')}
 	{onClose}
 >
 	{#if mealStore.count === 0}
-		<p class="empty-state">Noch nichts hinzugefügt.</p>
+		<p class="empty-state">{t('Noch nichts hinzugefügt.')}</p>
 	{:else}
 		<section class="total-card">
 			<div class="total-primary tabular">
-				<span class="total-number">{formatDecimalDe(totalPrimary)}</span>
+				<span class="total-number">{decimal(totalPrimary)}</span>
 				<span class="total-unit">{unitMode}</span>
 			</div>
 			<div class="total-meta tabular">
-				<span>{formatDecimalDe(mealStore.totalCarbs)} g KH</span>
+				<span>{decimal(mealStore.totalCarbs)} g {t('KH')}</span>
 				<span aria-hidden="true">·</span>
-				<span>{formatDecimalDe(mealStore.totalBe)} BE</span>
+				<span>{decimal(mealStore.totalBe)} BE</span>
 				<span aria-hidden="true">·</span>
-				<span>{formatDecimalDe(mealStore.totalKe)} KE</span>
+				<span>{decimal(mealStore.totalKe)} KE</span>
 			</div>
 		</section>
 
@@ -80,18 +82,18 @@
 					{/if}
 					<div class="entry-info">
 						<div class="entry-name">
-							{row.entry.name}{#if row.entry.variantLabel}<span class="entry-variant"> · {row.entry.variantLabel}</span>{/if}
+							{row.name}{#if row.entry.variantLabel}<span class="entry-variant"> · {row.entry.variantLabel.split(' · ').map(t).join(' · ')}</span>{/if}
 						</div>
 						<div class="entry-sub tabular">
-							{Math.round(row.entry.grams)} {row.amountUnit} · {formatDecimalDe(row.entry.carbsGrams)} g KH{#if formatTime(row.entry.timestamp)} · {formatTime(row.entry.timestamp)}{/if}
+							{Math.round(row.entry.grams)} {row.amountUnit} · {decimal(row.entry.carbsGrams)} g {t('KH')}{#if formatTime(row.entry.timestamp)} · {formatTime(row.entry.timestamp)}{/if}
 						</div>
 					</div>
 					<div class="entry-right">
-						<span class="entry-value tabular">{formatDecimalDe(calculateUnits(row.entry.carbsGrams, unitMode))} {unitMode}</span>
+						<span class="entry-value tabular">{decimal(calculateUnits(row.entry.carbsGrams, unitMode))} {unitMode}</span>
 						<button
 							type="button"
 							class="icon-delete"
-							aria-label={`${row.entry.name} entfernen`}
+							aria-label={settingsStore.language === 'de' ? `${row.name} entfernen` : `${t('Entfernen')} ${row.name}`}
 							onclick={() => mealStore.remove(row.entry.id)}
 						>
 							<Trash2 size={15} />
@@ -104,9 +106,9 @@
 		<div class="sheet-footer-actions">
 			<button type="button" class="clear-btn" onclick={() => mealStore.clear()}>
 				<Trash2 size={15} />
-				<span>Leeren</span>
+				<span>{t('Leeren')}</span>
 			</button>
-			<button type="button" class="done-btn" onclick={onClose}>Fertig</button>
+			<button type="button" class="done-btn" onclick={onClose}>{t('Fertig')}</button>
 		</div>
 	{/if}
 </BottomSheet>

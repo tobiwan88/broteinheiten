@@ -41,7 +41,10 @@ function isCacheableResponse(response: Response): boolean {
 
 async function cacheFirst(request: Request, cacheName: string): Promise<Response> {
 	const cache = await caches.open(cacheName);
-	const cached = await cache.match(request);
+	// Same-origin hashed modules are identical for preload and import requests,
+	// even when the server sends Vary: Origin.
+	const immutableAsset = new URL(request.url).pathname.startsWith('/_app/immutable/');
+	const cached = await cache.match(request, { ignoreVary: immutableAsset });
 	if (cached) return cached;
 
 	const response = await fetch(request);

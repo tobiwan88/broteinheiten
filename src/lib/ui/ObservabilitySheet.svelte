@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/state/i18n.ts';
 	import Copy from 'lucide-svelte/icons/copy';
 	import Download from 'lucide-svelte/icons/download';
 	import { loadBlsCatalog } from '#lib/core/catalog/bls.ts';
@@ -94,14 +95,14 @@
 	});
 
 	function formatCacheLabel(status: CacheStatus | null): string {
-		if (!status) return 'Lade…';
+		if (!status) return t('Lade…');
 		const backend =
 			status.backend === 'opfs'
 				? 'OPFS'
 				: status.backend === 'cache-api'
 					? 'Cache API'
-					: 'Keiner';
-		return `${backend} · ${status.cachedModels.length} Datei(en) · ${formatBytes(status.totalBytes)}`;
+					: t('Keiner');
+		return `${backend} · ${status.cachedModels.length} ${t('Datei(en)')} · ${formatBytes(status.totalBytes)}`;
 	}
 
 	function formatMs(value: number | undefined): string {
@@ -112,7 +113,7 @@
 	function formatTimestamp(iso: string): string {
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return iso;
-		return date.toLocaleString('de-DE', {
+		return date.toLocaleString(settingsStore.language, {
 			day: '2-digit',
 			month: '2-digit',
 			hour: '2-digit',
@@ -124,7 +125,7 @@
 	async function handleClearSpans() {
 		clearSpans();
 		spanSummary = getSpanSummary();
-		showFeedback('Spans geleert.');
+		showFeedback(t('Spans geleert.'));
 	}
 
 	async function handleClearCache() {
@@ -133,12 +134,12 @@
 		const nextCache = await getModelCacheStatus();
 		if (seq !== loadSeq || !open) return;
 		cache = nextCache;
-		showFeedback('Modell-Cache geleert.');
+		showFeedback(t('Modell-Cache geleert.'));
 	}
 
 	async function handleReleaseMemory() {
 		await releaseMlResources();
-		showFeedback('ML-Worker beendet & RAM freigegeben.');
+		showFeedback(t('ML-Worker beendet & RAM freigegeben.'));
 	}
 
 	async function handlePrepareOffline() {
@@ -146,7 +147,7 @@
 		const seq = loadSeq;
 		preparingOffline = true;
 		offlineProgressRatio = 0.05;
-		offlineProgressText = 'Speicher sichern …';
+		offlineProgressText = t('Speicher sichern …');
 
 		try {
 			try {
@@ -157,19 +158,19 @@
 			if (seq !== loadSeq || !open) return;
 
 			offlineProgressRatio = 0.15;
-			offlineProgressText = 'BLS-Katalog laden …';
+			offlineProgressText = t('BLS-Katalog laden …');
 			await loadBlsCatalog();
 			if (seq !== loadSeq || !open) return;
 
 			offlineProgressRatio = 0.25;
-			offlineProgressText = 'Vision-Modell laden …';
+			offlineProgressText = t('Vision-Modell laden …');
 			await fetchModelWithCache(VISION_MODEL_KEY, VISION_MODEL_URL, (loaded, total) => {
 				if (seq !== loadSeq || !open) return;
 				if (total && total > 0) {
 					offlineProgressRatio = 0.25 + 0.75 * Math.min(1, loaded / total);
-					offlineProgressText = `Vision-Modell (${formatBytes(loaded)} / ${formatBytes(total)})`;
+					offlineProgressText = `${t('Vision-Modell')} (${formatBytes(loaded)} / ${formatBytes(total)})`;
 				} else {
-					offlineProgressText = `Vision-Modell (${formatBytes(loaded)})`;
+					offlineProgressText = `${t('Vision-Modell')} (${formatBytes(loaded)})`;
 				}
 			});
 			if (seq !== loadSeq || !open) return;
@@ -179,13 +180,13 @@
 			cache = nextCache;
 			offlineProgressRatio = 1;
 			offlineProgressText = null;
-			showFeedback('Offline bereit.');
+			showFeedback(t('Offline bereit.'));
 		} catch (err) {
 			if (seq !== loadSeq || !open) return;
 			offlineProgressText = null;
 			offlineProgressRatio = 0;
 			showFeedback(
-				err instanceof Error ? err.message : 'Offline-Vorbereitung fehlgeschlagen.'
+				err instanceof Error ? err.message : t('Offline-Vorbereitung fehlgeschlagen.')
 			);
 		} finally {
 			if (seq === loadSeq && open) {
@@ -197,7 +198,7 @@
 	function handleClearBenchmarks() {
 		clearBenchmarkHistory();
 		runs = [];
-		showFeedback('Benchmark-Historie geleert.');
+		showFeedback(t('Benchmark-Historie geleert.'));
 	}
 
 	async function buildExportJson(): Promise<string> {
@@ -209,9 +210,9 @@
 		try {
 			const json = await buildExportJson();
 			await navigator.clipboard.writeText(json);
-			showFeedback('Telemetrie-JSON kopiert.');
+			showFeedback(t('Telemetrie-JSON kopiert.'));
 		} catch {
-			showFeedback('Kopieren nicht möglich.');
+			showFeedback(t('Kopieren nicht möglich.'));
 		}
 	}
 
@@ -228,9 +229,9 @@
 			link.remove();
 			// Verzögertes revokeObjectURL für iOS Safari Downloads
 			setTimeout(() => URL.revokeObjectURL(url), 1500);
-			showFeedback('Export gestartet.');
+			showFeedback(t('Export gestartet.'));
 		} catch {
-			showFeedback('Export fehlgeschlagen.');
+			showFeedback(t('Export fehlgeschlagen.'));
 		}
 	}
 </script>
@@ -238,9 +239,9 @@
 <BottomSheet
 	{open}
 	variant="modal"
-	label="Labor & Diagnose"
-	title="Labor & Diagnose"
-	closeLabel="Labor schließen"
+	label={t('Labor & Diagnose')}
+	title={t('Labor & Diagnose')}
+	closeLabel={t('Labor schließen')}
 	height="min(88dvh, 780px)"
 	{onClose}
 >
@@ -280,11 +281,11 @@
 		<div class="section-row">
 			<h3 class="section-heading">Performance Spans</h3>
 			{#if spanSummary.length > 0}
-				<button type="button" class="btn-link" onclick={handleClearSpans}>Spans leeren</button>
+				<button type="button" class="btn-link" onclick={handleClearSpans}>{t('Spans leeren')}</button>
 			{/if}
 		</div>
 		{#if spanSummary.length === 0}
-			<p class="lab-empty">Noch keine Spans aufgezeichnet.</p>
+			<p class="lab-empty">{t('Noch keine Spans aufgezeichnet.')}</p>
 		{:else}
 			<div class="spans-table-wrap">
 				<table class="spans-table tabular">
@@ -315,10 +316,10 @@
 
 	<!-- A/B-Einstellungen -->
 	<section class="lab-section">
-		<h3 class="section-heading">A/B-Einstellungen</h3>
+		<h3 class="section-heading">{t('A/B-Einstellungen')}</h3>
 		<div class="setting-row">
-			<span>Vision-Modell</span>
-			<span class="setting-info tabular">MobileCLIP2-S0 FP32 · 43,4 MB · ~130 ms Warm-Inferenz</span>
+			<span>{t('Vision-Modell')}</span>
+			<span class="setting-info tabular">MobileCLIP2-S0 FP32 · 43,4 MB · ~130 ms {t('Warm-Inferenz')}</span>
 		</div>
 		<div class="setting-row">
 			<span>Backend</span>
@@ -344,7 +345,7 @@
 			</div>
 		</div>
 		<label class="toggle-row">
-			<span>Kyrillische Etiketten (RU)</span>
+			<span>{t('Kyrillische Etiketten (RU)')}</span>
 			<input
 				type="checkbox"
 				checked={settingsStore.ocrRussian}
@@ -356,8 +357,8 @@
 			{#each FOOD_PACKS as pack (pack.id)}
 				<label class="toggle-row">
 					<div class="pack-copy">
-						<span class="pack-name">{pack.nameDe}</span>
-						<span class="pack-desc">{pack.descriptionDe}</span>
+						<span class="pack-name">{t(pack.nameDe)}</span>
+						<span class="pack-desc">{t(pack.descriptionDe)}</span>
 					</div>
 					<input
 						type="checkbox"
@@ -372,38 +373,38 @@
 
 	<!-- Gerät, Cache & Speicher -->
 	<section class="lab-section">
-		<h3 class="section-heading">Gerät, Cache &amp; Speicher</h3>
+		<h3 class="section-heading">{t('Gerät, Cache & Speicher')}</h3>
 		<div class="diag-list">
 			<div class="diag-kv">
-				<span class="diag-kv-key">Offline-Status</span>
+				<span class="diag-kv-key">{t('Offline-Status')}</span>
 				<span class={['diag-kv-val', offlineReady && 'status-ready']}>
 					{preparingOffline
-						? 'Wird vorbereitet …'
+						? t('Wird vorbereitet …')
 						: offlineReady
-							? 'Offline bereit'
-							: 'Noch nicht geladen'}
+							? t('Offline bereit')
+							: t('Noch nicht geladen')}
 				</span>
 			</div>
 			<div class="diag-kv">
-				<span class="diag-kv-key">Modell-Cache</span>
+				<span class="diag-kv-key">{t('Modell-Cache')}</span>
 				<span class="diag-kv-val tabular">{formatCacheLabel(cache)}</span>
 			</div>
 			<div class="diag-kv">
-				<span class="diag-kv-key">Plattform</span>
+				<span class="diag-kv-key">{t('Plattform')}</span>
 				<span class="diag-kv-val">
-					{diag ? `${diag.isIos ? `iOS ${diag.iosVersion ?? ''}`.trim() : diag.platform || 'Web'} · ${diag.isSafari ? 'Safari' : 'Browser'}` : 'Lade…'}
+					{diag ? `${diag.isIos ? `iOS ${diag.iosVersion ?? ''}`.trim() : diag.platform || 'Web'} · ${diag.isSafari ? 'Safari' : 'Browser'}` : t('Lade…')}
 				</span>
 			</div>
 			<div class="diag-kv">
 				<span class="diag-kv-key">WebGPU / SAB</span>
 				<span class="diag-kv-val">
-					{diag ? `${diag.hasWebGpu ? 'Ja' : 'Nein'} / ${diag.hasSharedArrayBuffer ? 'Ja' : 'Nein'}` : 'Lade…'}
+					{diag ? `${diag.hasWebGpu ? t('Ja') : t('Nein')} / ${diag.hasSharedArrayBuffer ? t('Ja') : t('Nein')}` : t('Lade…')}
 				</span>
 			</div>
 			<div class="diag-kv">
-				<span class="diag-kv-key">Speicher-Quote</span>
+				<span class="diag-kv-key">{t('Speicher-Quote')}</span>
 				<span class="diag-kv-val tabular">
-					{diag ? `${formatBytes(diag.storageUsageBytes)} / ${formatBytes(diag.storageQuotaBytes)}` : 'Lade…'}
+					{diag ? `${formatBytes(diag.storageUsageBytes)} / ${formatBytes(diag.storageQuotaBytes)}` : t('Lade…')}
 				</span>
 			</div>
 		</div>
@@ -426,18 +427,18 @@
 				onclick={handlePrepareOffline}
 			>
 				{preparingOffline
-					? 'Lädt …'
+					? t('Lädt …')
 					: offlineReady
-						? 'Offline bereit'
-						: 'Offline bereitmachen'}
+						? t('Offline bereit')
+						: t('Offline bereitmachen')}
 			</button>
 		</div>
 		<div class="lab-actions">
 			<button type="button" class="lab-btn-secondary btn-compact" onclick={handleClearCache}>
-				Cache leeren
+				{t('Cache leeren')}
 			</button>
 			<button type="button" class="lab-btn-secondary btn-compact" onclick={handleReleaseMemory}>
-				RAM freigeben
+				{t('RAM freigeben')}
 			</button>
 		</div>
 	</section>
@@ -445,15 +446,15 @@
 	<!-- Benchmark-Historie -->
 	<section class="lab-section">
 		<div class="section-row">
-			<h3 class="section-heading">Benchmark-Historie ({runs.length})</h3>
+			<h3 class="section-heading">{t('Benchmark-Historie')} ({runs.length})</h3>
 			{#if runs.length > 0}
 				<button type="button" class="btn-link" onclick={handleClearBenchmarks}>
-					Verlauf leeren
+					{t('Verlauf leeren')}
 				</button>
 			{/if}
 		</div>
 		{#if runs.length === 0}
-			<p class="lab-empty">Noch keine Benchmarks gespeichert.</p>
+			<p class="lab-empty">{t('Noch keine Benchmarks gespeichert.')}</p>
 		{:else}
 			<div class="bench-list">
 				{#each runs.slice(0, 10) as run (run.id)}
@@ -463,12 +464,12 @@
 							<span class="bench-time tabular">{formatTimestamp(run.timestamp)}</span>
 						</div>
 						<div class="bench-metrics tabular">
-							<span>Gesamt: {Math.round(run.totalMs)} ms</span>
-							<span>Inferenz: {Math.round(run.inferenceMs)} ms</span>
+							<span>{t('Gesamt')}: {Math.round(run.totalMs)} ms</span>
+							<span>{t('Inferenz')}: {Math.round(run.inferenceMs)} ms</span>
 							<span>Prep: {Math.round(run.preprocessMs)} ms</span>
 						</div>
 						{#if run.error}
-							<div class="bench-error">Fehler: {run.error}</div>
+							<div class="bench-error">{t('Fehler')}: {run.error}</div>
 						{/if}
 					</article>
 				{/each}
@@ -480,11 +481,11 @@
 	<section class="lab-section lab-export">
 		<button type="button" class="lab-btn-secondary btn-compact" onclick={handleCopyJson}>
 			<Copy size={15} />
-			<span>Telemetrie-JSON kopieren</span>
+			<span>{t('Telemetrie-JSON kopieren')}</span>
 		</button>
 		<button type="button" class="lab-btn-primary btn-compact" onclick={handleExportJson}>
 			<Download size={15} />
-			<span>Exportieren</span>
+			<span>{t('Exportieren')}</span>
 		</button>
 	</section>
 </BottomSheet>

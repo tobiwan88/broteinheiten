@@ -1,11 +1,11 @@
 <script lang="ts">
+	import { t, decimal } from '#lib/state/i18n.ts';
 	import Search from 'lucide-svelte/icons/search';
 	import X from 'lucide-svelte/icons/x';
 	import {
 		calculateCarbs,
 		calculateUnits,
 		estimateFoodUnits,
-		formatDecimalDe,
 	} from '#lib/core/be/calculator.ts';
 	import {
 		blsEntryToFoodItem,
@@ -57,7 +57,7 @@
 	let blsAttempted = $state(false);
 
 	let unitMode = $derived(settingsStore.unitMode);
-	let dialogTitle = $derived(activeTab === 'getraenke' ? 'Getränk wählen' : 'Kategorien & BLS 4.0');
+	let dialogTitle = $derived(activeTab === 'getraenke' ? t('Getränk wählen') : t('Kategorien & BLS 4.0'));
 
 	$effect(() => {
 		if (!open) return;
@@ -78,6 +78,11 @@
 		}
 	});
 
+	let searchableBls = $derived(blsEntries.map((entry) => ({
+		...entry,
+		aliases: [...(entry.aliases ?? []), t(entry.nameDe)],
+	})));
+
 	let curatedFoods = $derived(getFoodsByPacks(settingsStore.enabledPacks));
 
 	let rows = $derived.by<DisplayRow[]>(() => {
@@ -96,7 +101,7 @@
 				: categoryPool
 						.map((food) => ({
 							food,
-							score: scoreFuzzyMatch(query, food.nameDe, food.aliasesDe ?? []),
+							score: scoreFuzzyMatch(query, food.nameDe, [...(food.aliasesDe ?? []), t(food.nameDe)]),
 						}))
 						.filter((item) => item.score > 0)
 						.sort((a, b) => b.score - a.score)
@@ -113,7 +118,7 @@
 			const blsCategory: FoodCategory | 'all' =
 				activeTab === 'all' || activeTab === 'bls' ? 'all' : activeTab;
 			const limit = activeTab === 'bls' ? (normQ ? 50 : 40) : 25;
-			const hits = searchBlsCatalog(blsEntries, query, blsCategory, limit);
+			const hits = searchBlsCatalog(searchableBls, query, blsCategory, limit);
 			for (const entry of hits) {
 				const keyName = normalizeSearchText(entry.nameDe);
 				if (activeTab !== 'bls' && seenNames[keyName]) continue;
@@ -189,20 +194,20 @@
 	variant="modal"
 	label={dialogTitle}
 	title={dialogTitle}
-	closeLabel="Suche schließen"
+	closeLabel={t('Suche schließen')}
 	height="min(64dvh, 560px)"
 	{onClose}
 >
 	{#if activeTab === 'bls' && blsLoading}
-		<p class="status-note">BLS 4.0 wird geladen…</p>
+		<p class="status-note">{t('BLS 4.0 wird geladen…')}</p>
 	{:else if rows.length === 0}
 		<p class="status-note">
-			Keine Treffer{#if query} für „{query}“{/if}.
+			{t('Keine Treffer')}{#if query} {t('für')} „{query}“{/if}.
 		</p>
 	{:else}
 		{#if showFavorites}
 			<div class="fav-section">
-				<p class="fav-heading">Oft gegessen</p>
+				<p class="fav-heading">{t('Oft gegessen')}</p>
 				<div class="browse-list">
 					{#each favoriteRows as row (row.favorite.id)}
 						<button
@@ -213,16 +218,16 @@
 							<FoodIcon category={row.favorite.category} size={20} slot={true} />
 							<div class="row-main">
 								<div class="row-title-line">
-									<span class="row-name">{row.favorite.name}</span>
+									<span class="row-name">{t(row.favorite.name)}</span>
 									{#if row.favorite.source === 'bls'}
 										<span class="row-badge">BLS 4.0</span>
 									{/if}
 								</div>
 								<div class="row-sub tabular">
-									{row.favorite.defaultGrams} {row.unitText} · {formatDecimalDe(row.favorite.carbsPer100g)} g KH/100 {row.unitText}
+									{row.favorite.defaultGrams} {row.unitText} · {decimal(row.favorite.carbsPer100g)} g {t('KH')}/100 {row.unitText}
 								</div>
 							</div>
-							<span class="row-be tabular">~{formatDecimalDe(row.units)} {unitMode}</span>
+							<span class="row-be tabular">~{decimal(row.units)} {unitMode}</span>
 						</button>
 					{/each}
 				</div>
@@ -234,23 +239,23 @@
 					<FoodIcon category={row.food.category} size={20} slot={true} />
 					<div class="row-main">
 						<div class="row-title-line">
-							<span class="row-name">{row.food.nameDe}</span>
+							<span class="row-name">{t(row.food.nameDe)}</span>
 							{#if row.isBls}
 								<span class="row-badge">BLS 4.0</span>
 							{/if}
 						</div>
 						<div class="row-sub tabular">
-							{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
+							{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.food.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
 						</div>
 					</div>
-					<span class="row-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+					<span class="row-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
 				</button>
 			{/each}
 		</div>
 	{/if}
 
 	{#snippet footer()}
-		<div class="tabs-scroll" role="tablist" aria-label="Kategorien">
+		<div class="tabs-scroll" role="tablist" aria-label={t('Kategorien')}>
 			{#each TABS as tab (tab.id)}
 				<button
 					type="button"
@@ -259,7 +264,7 @@
 					class="tab-pill"
 					onclick={() => (activeTab = tab.id)}
 				>
-					{tab.label}
+					{t(tab.label)}
 				</button>
 			{/each}
 		</div>
@@ -268,15 +273,15 @@
 			<Search size={16} />
 			<input
 				type="search"
-				aria-label="Lebensmittel oder Getränke suchen"
-				placeholder="Suchen (z. B. Apfelschorle, Pumpernickel)…"
+				aria-label={t('Lebensmittel oder Getränke suchen')}
+				placeholder={t('Suchen (z. B. Apfelschorle, Pumpernickel)…')}
 				bind:value={query}
 			/>
 			{#if query}
 				<button
 					type="button"
 					class="search-clear"
-					aria-label="Suche leeren"
+					aria-label={t('Suche leeren')}
 					onclick={() => (query = '')}
 				>
 					<X size={14} />

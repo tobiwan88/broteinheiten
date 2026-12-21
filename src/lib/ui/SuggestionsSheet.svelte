@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t, decimal, progressText } from '#lib/state/i18n.ts';
 	import AlertCircle from 'lucide-svelte/icons/circle-alert';
 	import ChevronDown from 'lucide-svelte/icons/chevron-down';
 	import ScanText from 'lucide-svelte/icons/scan-text';
@@ -6,7 +7,6 @@
 	import Utensils from 'lucide-svelte/icons/utensils';
 	import {
 		estimateFoodUnits,
-		formatDecimalDe,
 	} from '#lib/core/be/calculator.ts';
 	import { FOOD_CATEGORY_LABELS, FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { isLikelyFood } from '#lib/core/ml/vision.ts';
@@ -97,7 +97,7 @@
 			return;
 		}
 		if (detectedKh !== undefined && Number.isFinite(detectedKh)) {
-			editedKhText = formatDecimalDe(detectedKh, detectedKh % 1 === 0 ? 0 : 1);
+			editedKhText = decimal(detectedKh, detectedKh % 1 === 0 ? 0 : 1);
 		} else {
 			editedKhText = '';
 		}
@@ -186,16 +186,16 @@
 
 <BottomSheet
 	variant="docked"
-	label="Schritt 2: Vorschläge"
-	title={sheetTitle}
+	label={t('Schritt 2: Vorschläge')}
+	title={result?.route === 'barcode' && barcode?.productName ? sheetTitle : t(sheetTitle)}
 	subtitle={sheetSubtitle}
-	closeLabel="Vorschläge schließen"
+	closeLabel={t('Vorschläge schließen')}
 	maxHeight="min(58dvh, 520px)"
 	{onClose}
 >
 	{#if sessionStore.analyzing}
 		<div class="loading-box" role="status" aria-live="polite">
-			<p class="loading-text">{sessionStore.progress?.message ?? 'Bild wird analysiert…'}</p>
+			<p class="loading-text">{progressText(sessionStore.progress?.message ?? 'Bild wird analysiert…')}</p>
 			<div class="progress-track">
 				<div
 					class={[
@@ -212,7 +212,7 @@
 		<div class="error-box" role="alert">
 			<div class="error-notice">
 				<AlertCircle size={18} />
-				<span>{sessionStore.error}</span>
+				<span>{t(sessionStore.error)}</span>
 			</div>
 			<div class="error-actions">
 				<button
@@ -221,7 +221,7 @@
 					onclick={() => sessionStore.switchMode('food')}
 				>
 					<Utensils size={15} />
-					<span>Als loses Essen prüfen</span>
+					<span>{t('Als loses Essen prüfen')}</span>
 				</button>
 				<button
 					type="button"
@@ -229,7 +229,7 @@
 					onclick={() => sessionStore.switchMode('label')}
 				>
 					<ScanText size={15} />
-					<span>Etikett scannen</span>
+					<span>{t('Etikett scannen')}</span>
 				</button>
 			</div>
 		</div>
@@ -237,18 +237,18 @@
 		{#if isLowConfidenceNonFood && !forceShowSuggestions}
 			<div class="nonfood-box">
 				<p class="nonfood-text">
-					Kein Lebensmittel klar erkannt. Halte das Essen näher in die Mitte oder wähle es direkt über Suche / BLS.
+					{t('Kein Lebensmittel klar erkannt. Halte das Essen näher in die Mitte oder wähle es direkt über Suche / BLS.')}
 				</p>
 				<button type="button" class="primary-cta" onclick={() => onOpenBrowse('all')}>
 					<Search size={17} />
-					<span>Suche / BLS öffnen</span>
+					<span>{t('Suche / BLS öffnen')}</span>
 				</button>
 				<button
 					type="button"
 					class="nonfood-override"
 					onclick={() => (forceShowSuggestions = true)}
 				>
-					Trotzdem Vorschläge zeigen
+					{t('Trotzdem Vorschläge zeigen')}
 				</button>
 			</div>
 		{:else}
@@ -261,12 +261,12 @@
 					>
 						<FoodIcon category={row.candidate.category} size={20} slot={true} />
 						<div class="candidate-info">
-							<span class="candidate-name">{row.candidate.nameDe}</span>
+							<span class="candidate-name">{t(row.candidate.nameDe)}</span>
 							<span class="candidate-meta tabular">
-								{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.candidate.khPer100g)} g KH/100 {row.meta.unitText}
+								{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.candidate.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
 							</span>
 						</div>
-						<span class="candidate-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+						<span class="candidate-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
 					</button>
 				{/each}
 			</div>
@@ -277,7 +277,7 @@
 					class="more-link"
 					onclick={() => (showMoreVision = !showMoreVision)}
 				>
-					<span>{showMoreVision ? 'Weniger anzeigen' : '2 weitere anzeigen'}</span>
+					<span>{showMoreVision ? t('Weniger anzeigen') : t('2 weitere anzeigen')}</span>
 					<ChevronDown size={15} class={showMoreVision ? 'chevron open' : 'chevron'} />
 				</button>
 			{/if}
@@ -289,12 +289,12 @@
 						class="action-pill"
 						onclick={() => onOpenBrowse(topCandidate.category)}
 					>
-						<span>Mehr aus {FOOD_CATEGORY_LABELS[topCandidate.category]}</span>
+						<span>{t('Mehr aus')} {t(FOOD_CATEGORY_LABELS[topCandidate.category])}</span>
 					</button>
 				{/if}
 				<button type="button" class="action-pill" onclick={() => onOpenBrowse('all')}>
 					<Search size={14} />
-					<span>Suche / BLS 4.0</span>
+					<span>{t('Suche / BLS 4.0')}</span>
 				</button>
 				<button
 					type="button"
@@ -302,22 +302,22 @@
 					onclick={() => sessionStore.switchMode('label')}
 				>
 					<ScanText size={14} />
-					<span>Doch ein Etikett?</span>
+					<span>{t('Doch ein Etikett?')}</span>
 				</button>
 			</div>
 		{/if}
 	{:else if isNutritionResult}
 		<div class="stat-grid">
 			<div class="stat-tile highlight">
-				<span class="stat-tile-label">KH / 100 {nutritionUnit}</span>
+				<span class="stat-tile-label">{t('KH')} / 100 {nutritionUnit}</span>
 				<span class="stat-tile-value tabular">
-					{detectedKh !== undefined ? `${formatDecimalDe(detectedKh)} g` : '–'}
+					{detectedKh !== undefined ? `${decimal(detectedKh)} g` : '–'}
 				</span>
 			</div>
 			<div class="stat-tile">
-				<span class="stat-tile-label">davon Zucker</span>
+				<span class="stat-tile-label">{t('davon Zucker')}</span>
 				<span class="stat-tile-value tabular">
-					{detectedSugar !== undefined ? `${formatDecimalDe(detectedSugar)} g` : '–'}
+					{detectedSugar !== undefined ? `${decimal(detectedSugar)} g` : '–'}
 				</span>
 			</div>
 		</div>
@@ -325,14 +325,14 @@
 		{#if result?.route === 'label' && ocr?.warnings && ocr.warnings.length > 0}
 			<div class="ocr-warnings" role="note">
 				{#each ocr.warnings as warning (warning)}
-					<p class="ocr-warning-line">{warning}</p>
+					<p class="ocr-warning-line">{progressText(warning)}</p>
 				{/each}
 			</div>
 		{/if}
 
 		{#if result?.route === 'label' && matchedFoodRows.length > 0}
 			<div class="ocr-matched">
-				<p class="ocr-section-label">Im Text erkannt</p>
+				<p class="ocr-section-label">{t('Im Text erkannt')}</p>
 				<div class="candidate-list">
 					{#each matchedFoodRows as row (row.food.id)}
 						<button
@@ -342,12 +342,12 @@
 						>
 							<FoodIcon category={row.food.category} size={20} slot={true} />
 							<div class="candidate-info">
-								<span class="candidate-name">{row.food.nameDe}</span>
+								<span class="candidate-name">{t(row.food.nameDe)}</span>
 								<span class="candidate-meta tabular">
-									{row.meta.portion.grams} {row.meta.unitText} · {formatDecimalDe(row.food.khPer100g)} g KH/100 {row.meta.unitText}
+									{row.meta.portion.grams} {row.meta.unitText} · {decimal(row.food.khPer100g)} g {t('KH')}/100 {row.meta.unitText}
 								</span>
 							</div>
-							<span class="candidate-be tabular">~{formatDecimalDe(row.meta.units)} {unitMode}</span>
+							<span class="candidate-be tabular">~{decimal(row.meta.units)} {unitMode}</span>
 						</button>
 					{/each}
 				</div>
@@ -356,42 +356,42 @@
 
 		{#if result?.route === 'label' && (parsedIngredients?.items.length ?? 0) > 0}
 			<div class="ingredients-card">
-				<p class="ingredients-title">Zutatenliste erkannt</p>
+				<p class="ingredients-title">{t('Zutatenliste erkannt')}</p>
 				{#if carbDrivers.length > 0}
 					<div class="ingredient-row">
-						<span class="ingredient-row-label">KH-Quellen:</span>
+						<span class="ingredient-row-label">{t('KH-Quellen:')}</span>
 						<div class="ingredient-pills">
 							{#each carbDrivers as driver, i (i)}
-								<span class="ingredient-pill">{driver}</span>
+								<span class="ingredient-pill">{t(driver)}</span>
 							{/each}
 						</div>
 					</div>
 				{/if}
 				{#if lowCarbHints.length > 0}
 					<div class="ingredient-row">
-						<span class="ingredient-row-label">Hinweis:</span>
+						<span class="ingredient-row-label">{t('Hinweis:')}</span>
 						<div class="ingredient-pills">
 							{#each lowCarbHints as hint, i (i)}
-								<span class="ingredient-pill">{hint}</span>
+								<span class="ingredient-pill">{t(hint)}</span>
 							{/each}
 						</div>
 					</div>
 				{/if}
 				<p class="ingredients-list">{ingredientPreview}</p>
-				<p class="ingredients-note">Aus Zutaten allein werden keine BE geschätzt.</p>
+				<p class="ingredients-note">{t('Aus Zutaten allein werden keine BE geschätzt.')}</p>
 			</div>
 		{/if}
 
 		<div class="edit-kh-card">
 			<label for="suggestions-kh-input" class="edit-kh-label">
-				Kohlenhydrate pro 100 {nutritionUnit} prüfen / anpassen
+				{t('Kohlenhydrate pro 100')} {nutritionUnit} {t('prüfen / anpassen')}
 			</label>
 			<div class="edit-kh-row">
 				<input
 					id="suggestions-kh-input"
 					type="text"
 					inputmode="decimal"
-					placeholder="z. B. 52"
+					placeholder={t('z. B. 52')}
 					bind:value={editedKhText}
 				/>
 				<span class="edit-kh-unit">g / 100 {nutritionUnit}</span>
@@ -401,11 +401,11 @@
 		{#if hasBarcodeError}
 			<div class="barcode-fallback">
 				{#if barcode?.error}
-					<p class="barcode-error">{barcode.error}</p>
+					<p class="barcode-error">{t(barcode.error)}</p>
 				{/if}
 				<button type="button" class="action-pill full-pill" onclick={() => onOpenBrowse('all')}>
 					<Search size={15} />
-					<span>Suche / BLS öffnen</span>
+					<span>{t('Suche / BLS öffnen')}</span>
 				</button>
 			</div>
 		{/if}
@@ -418,7 +418,7 @@
 					aria-expanded={rawOcrOpen}
 					onclick={() => (rawOcrOpen = !rawOcrOpen)}
 				>
-					<span>OCR-Rohtext anzeigen</span>
+					<span>{t('OCR-Rohtext anzeigen')}</span>
 					<ChevronDown size={15} class={rawOcrOpen ? 'chevron open' : 'chevron'} />
 				</button>
 				{#if rawOcrOpen}
@@ -434,7 +434,7 @@
 				disabled={parsedKh === null}
 				onclick={confirmNutrition}
 			>
-				Portion &amp; BE wählen
+				{t('Portion & BE wählen')}
 			</button>
 			<button
 				type="button"
@@ -442,14 +442,14 @@
 				onclick={() => sessionStore.switchMode('food')}
 			>
 				<Utensils size={15} />
-				<span>Doch loses Essen?</span>
+				<span>{t('Doch loses Essen?')}</span>
 			</button>
 		</div>
 	{:else}
 		<div class="empty-box">
 			<button type="button" class="action-pill" onclick={() => onOpenBrowse('all')}>
 				<Search size={14} />
-				<span>Suche / BLS 4.0</span>
+				<span>{t('Suche / BLS 4.0')}</span>
 			</button>
 		</div>
 	{/if}

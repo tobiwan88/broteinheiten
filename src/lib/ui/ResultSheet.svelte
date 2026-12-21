@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t, decimal, itemCount } from '#lib/state/i18n.ts';
 	import ArrowLeft from 'lucide-svelte/icons/arrow-left';
 	import CircleCheck from 'lucide-svelte/icons/circle-check';
 	import Minus from 'lucide-svelte/icons/minus';
@@ -8,7 +9,6 @@
 		calculateCarbs,
 		calculateKE,
 		calculateUnits,
-		formatDecimalDe,
 		getDefaultPortion,
 	} from '#lib/core/be/calculator.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
@@ -189,7 +189,7 @@
 	let badgePct = $derived(Math.min(88, Math.max(12, sliderPct)));
 
 	let mealTotalUnits = $derived(unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe);
-	let mealCountLabel = $derived(mealStore.count === 1 ? '1 Teil' : `${mealStore.count} Teile`);
+	let mealCountLabel = $derived(itemCount(mealStore.count));
 
 	function syncLabelForGrams(grams: number) {
 		const exact = portions.find((p) => p.grams === grams);
@@ -282,14 +282,14 @@
 
 <BottomSheet
 	variant="docked"
-	label="Schritt 3: Ergebnis bestätigen"
+	label={t('Schritt 3: Ergebnis bestätigen')}
 	maxHeight="min(76dvh, 660px)"
 	onClose={onAddMore}
 >
 	{#snippet header()}
 		<div class="title-cluster">
 			{#if onBack}
-				<button type="button" class="back-btn" aria-label="Zurück" onclick={onBack}>
+				<button type="button" class="back-btn" aria-label={t('Zurück')} onclick={onBack}>
 					<ArrowLeft size={17} />
 				</button>
 			{/if}
@@ -300,20 +300,20 @@
 					<FoodIcon kind={subject.source === 'barcode' ? 'barcode' : 'label'} size={18} />
 				{/if}
 			</span>
-			<h2 class="food-title">{title}</h2>
+			<h2 class="food-title">{subject.source === 'barcode' ? title : t(title)}</h2>
 		</div>
-		<span class="kh-meta tabular">{formatDecimalDe(activeKhPer100g)} g / 100 {amountUnit}</span>
+		<span class="kh-meta tabular">{decimal(activeKhPer100g)} g / 100 {amountUnit}</span>
 	{/snippet}
 
 	<!-- Hero BE / KE -->
 	<div class="hero-block">
 		<div class="hero-row">
 			<div class="hero-readout">
-				<span class="hero-be-value tabular">{formatDecimalDe(displayUnits)}</span>
+				<span class="hero-be-value tabular">{decimal(displayUnits)}</span>
 				<span class="hero-be-unit">{unitMode}</span>
 			</div>
 
-			<div class="unit-switch" role="radiogroup" aria-label="Einheit wählen">
+			<div class="unit-switch" role="radiogroup" aria-label={t('Einheit wählen')}>
 				<button
 					type="button"
 					role="radio"
@@ -336,13 +336,13 @@
 		</div>
 
 		<p class="hero-be-sub tabular">
-			{formatDecimalDe(totalCarbsGrams)} g Kohlenhydrate · ~{parsedTotalGrams} {amountUnit}{#if modifierCarbsGrams > 0} <span>(inkl. +{modifierCarbsGrams} g KH)</span>{/if}
+			{decimal(totalCarbsGrams)} g {t('Kohlenhydrate')} · ~{parsedTotalGrams} {amountUnit}{#if modifierCarbsGrams > 0} <span>({t('inkl.')} +{modifierCarbsGrams} g {t('KH')})</span>{/if}
 		</p>
 	</div>
 
 	<!-- Portions Segmented Control -->
 	<div class="control-block">
-		<div class="portion-segmented" role="radiogroup" aria-label="Portionsgröße">
+		<div class="portion-segmented" role="radiogroup" aria-label={t('Portionsgröße')}>
 			{#each portions as portion (portion.label)}
 				<button
 					type="button"
@@ -351,7 +351,7 @@
 					aria-checked={selectedPortionLabel === portion.label}
 					onclick={() => selectPortion(portion.label, portion.grams)}
 				>
-					<span class="seg-label">{portion.label}</span>
+					<span class="seg-label">{t(portion.label)}</span>
 					<span class="seg-grams tabular">({portion.grams} {amountUnit})</span>
 				</button>
 			{/each}
@@ -367,7 +367,7 @@
 						type="text"
 						inputmode="decimal"
 						class="inline-grams-input tabular"
-						aria-label={`Menge in ${amountUnit}`}
+						aria-label={`${t('Menge in')} ${amountUnit}`}
 						value={customGramsInput}
 						bind:this={inlineInputEl}
 						oninput={handleDirectGramsInput}
@@ -386,7 +386,7 @@
 					type="button"
 					class="thumb-badge tabular"
 					style:left={`${badgePct}%`}
-					aria-label={`Menge ${parsedTotalGrams} ${amountUnit} direkt eingeben`}
+					aria-label={settingsStore.language === 'de' ? `Menge ${parsedTotalGrams} ${amountUnit} direkt eingeben` : `${t('Menge direkt eingeben')} (${parsedTotalGrams} ${amountUnit})`}
 					onclick={() => (editingGrams = true)}
 				>
 					{parsedTotalGrams} {amountUnit}
@@ -398,7 +398,7 @@
 			<button
 				type="button"
 				class="step-circle"
-				aria-label="Menge verringern"
+				aria-label={t('Menge verringern')}
 				disabled={parsedTotalGrams <= 0}
 				onclick={() => stepGrams(-sliderStep)}
 			>
@@ -414,7 +414,7 @@
 				<input
 					type="range"
 					class="fine-slider"
-					aria-label="Menge fein einstellen"
+					aria-label={t('Menge fein einstellen')}
 					min="0"
 					max={sliderMax}
 					step={sliderStep}
@@ -427,7 +427,7 @@
 			<button
 				type="button"
 				class="step-circle"
-				aria-label="Menge erhöhen"
+				aria-label={t('Menge erhöhen')}
 				onclick={() => stepGrams(sliderStep)}
 			>
 				<Plus size={18} />
@@ -440,10 +440,10 @@
 		<div class="control-block">
 			<h3 class="block-label">
 				{subject.kind === 'food' && subject.food.variantPromptDe
-					? subject.food.variantPromptDe
-					: 'Variante'}
+					? t(subject.food.variantPromptDe)
+					: t('Variante')}
 			</h3>
-			<div class="chip-row" role="radiogroup" aria-label="Variante wählen">
+			<div class="chip-row" role="radiogroup" aria-label={t('Variante wählen')}>
 				{#each variants as variant (variant.id)}
 					<button
 						type="button"
@@ -452,12 +452,12 @@
 						aria-checked={selectedVariantId === variant.id}
 						onclick={() => (selectedVariantId = variant.id)}
 					>
-						<span>{variant.label}</span>
+						<span>{t(variant.label)}</span>
 					</button>
 				{/each}
 			</div>
 			{#if activeVariant?.note}
-				<p class="context-note">{activeVariant.note}</p>
+				<p class="context-note">{t(activeVariant.note)}</p>
 			{/if}
 		</div>
 	{/if}
@@ -465,8 +465,8 @@
 	<!-- Context chips: Bakery modifiers -->
 	{#if showBakeryModifiers}
 		<div class="control-block">
-			<h3 class="block-label">Belag / dazu</h3>
-			<div class="chip-row" role="group" aria-label="Belag hinzufügen">
+			<h3 class="block-label">{t('Belag / dazu')}</h3>
+			<div class="chip-row" role="group" aria-label={t('Belag hinzufügen')}>
 				{#each BAKERY_MODIFIERS as mod (mod.id)}
 					<button
 						type="button"
@@ -474,13 +474,13 @@
 						aria-pressed={selectedModifierIds.includes(mod.id)}
 						onclick={() => toggleModifier(mod.id)}
 					>
-						<span>{mod.label}</span>
-						<span class="chip-hint tabular">{mod.hint}</span>
+						<span>{t(mod.label)}</span>
+						<span class="chip-hint tabular">{mod.hint.replace('KH', t('KH'))}</span>
 					</button>
 				{/each}
 			</div>
 			{#if hasButterModifier}
-				<p class="context-note">Butter hat 0 g KH, Fett verzögert den Anstieg leicht.</p>
+				<p class="context-note">{t('Butter hat 0 g KH, Fett verzögert den Anstieg leicht.')}</p>
 			{/if}
 		</div>
 	{/if}
@@ -493,12 +493,12 @@
 			onclick={handleConfirm}
 		>
 			<CircleCheck size={19} />
-			<span>Bestätigen · {formatDecimalDe(displayUnits)} {unitMode}</span>
+			<span>{t('Bestätigen')} · {decimal(displayUnits)} {unitMode}</span>
 		</button>
 
 		<div class="footer-links">
 			<button type="button" class="footer-link tabular" onclick={onOpenMeal}>
-				Mahlzeit: {formatDecimalDe(mealTotalUnits)} {unitMode} ({mealCountLabel})
+				{t('Mahlzeit')}: {decimal(mealTotalUnits)} {unitMode} ({mealCountLabel})
 			</button>
 			<button type="button" class="footer-link cancel-link" onclick={onAddMore}>
 				Abbrechen

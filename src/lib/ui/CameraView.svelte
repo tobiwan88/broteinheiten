@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { t, decimal, progressText } from '#lib/state/i18n.ts';
 	import { untrack } from 'svelte';
-	import { estimateFoodUnits, formatDecimalDe } from '#lib/core/be/calculator.ts';
+	import { estimateFoodUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { releaseCanvas } from '#lib/core/ml/image.ts';
 	import {
@@ -23,6 +24,7 @@
 		onLiveBarcode?: (barcode: string, format: string) => void;
 		onOpenDrinks: () => void;
 		onOpenSearch: () => void;
+		onOpenPreferences: () => void;
 		onOpenLab: () => void;
 	}
 
@@ -34,7 +36,7 @@
 		onLiveBarcode,
 		onOpenDrinks,
 		onOpenSearch,
-		onOpenLab,
+		onOpenPreferences, onOpenLab,
 	}: Props = $props();
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
@@ -246,7 +248,7 @@
 		const food = FOOD_MAP[candidate.foodId];
 		if (!food) return '';
 		const { units } = estimateFoodUnits(food, settingsStore.unitMode);
-		return `~${formatDecimalDe(units)} ${settingsStore.unitMode}`;
+		return `~${decimal(units)} ${settingsStore.unitMode}`;
 	}
 
 	let displayCandidates = $derived(
@@ -399,7 +401,7 @@
 <div
 	class={['camera-root', dragActive && 'is-dragging']}
 	role="region"
-	aria-label="Kamerasucher"
+	aria-label={t('Kamerasucher')}
 	ondragover={handleDragOver}
 	ondragleave={handleDragLeave}
 	ondrop={handleDrop}
@@ -432,7 +434,7 @@
 
 					{#if cameraUnavailable && !frozenImageUrl}
 						<button type="button" class="studio-hint" onclick={triggerFallbackUpload}>
-							Foto hochladen oder hierher ziehen
+							{t('Foto hochladen oder hierher ziehen')}
 						</button>
 					{/if}
 				</div>
@@ -452,15 +454,15 @@
 										<FoodIcon category={item.candidate.category} size={17} />
 									</span>
 									<span class="live-pill-label">
-										{item.candidate.nameDe}{#if item.estimate}&nbsp;·&nbsp;<span class="tabular">{item.estimate}</span>{/if}
+										{t(item.candidate.nameDe)}{#if item.estimate}&nbsp;·&nbsp;<span class="tabular">{item.estimate}</span>{/if}
 									</span>
 								</button>
 							{/each}
 						</div>
 					{:else if !hasFirstFrame && liveStatus}
-						<span class="live-status" role="status">{liveStatus}</span>
+						<span class="live-status" role="status">{progressText(liveStatus)}</span>
 					{:else if liveHint && liveCandidates.length === 0 && !liveStatus}
-						<span class="live-hint" role="status">{liveHint}</span>
+						<span class="live-hint" role="status">{t(liveHint)}</span>
 					{/if}
 				</div>
 			{/if}
@@ -471,11 +473,11 @@
 
 	{#if dragActive}
 		<div class="drop-scrim" aria-hidden="true">
-			<span class="drop-pill">Foto hier ablegen</span>
+			<span class="drop-pill">{t('Foto hier ablegen')}</span>
 		</div>
 	{/if}
 
-	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenLab} hidden={dimmed} />
+	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenPreferences} {onOpenLab} hidden={dimmed} />
 
 	<BottomDock
 		{cameraReady}
@@ -491,7 +493,7 @@
 		class="sr-only"
 		type="file"
 		accept="image/*"
-		aria-label="Foto hochladen"
+		aria-label={t('Foto hochladen')}
 		tabindex="-1"
 		onchange={handleFallbackChange}
 	/>

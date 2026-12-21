@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { t } from '#lib/state/i18n.ts';
+	import Globe from 'lucide-svelte/icons/globe';
 	import FlaskConical from 'lucide-svelte/icons/flask-conical';
 	import ImageIcon from 'lucide-svelte/icons/image';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
@@ -6,13 +8,14 @@
 
 	interface Props {
 		onUploadFile: (file: File) => void;
+		onOpenPreferences: () => void;
 		onOpenLab: () => void;
 		hidden?: boolean;
 	}
 
 	const UNIT_OPTIONS: readonly UnitMode[] = ['BE', 'KE'];
 
-	let { onUploadFile, onOpenLab, hidden = false }: Props = $props();
+	let { onUploadFile, onOpenPreferences, onOpenLab, hidden = false }: Props = $props();
 
 	let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -28,7 +31,7 @@
 <header class={['top-overlay', hidden && 'is-hidden']} aria-hidden={hidden}>
 	<div class="top-glass-bar">
 		<div class="unit-slot">
-			<div class="unit-toggle" role="radiogroup" aria-label="Einheit wählen">
+			<div class="unit-toggle" role="radiogroup" aria-label={t('Einheit wählen')}>
 				{#each UNIT_OPTIONS as unit (unit)}
 					<button
 						type="button"
@@ -50,7 +53,17 @@
 			<button
 				type="button"
 				class="glass-icon-btn"
-				aria-label="Foto aus Mediathek wählen"
+				aria-label={t('Sprache & Installation')}
+				aria-haspopup="dialog"
+				tabindex={hidden ? -1 : 0}
+				onclick={onOpenPreferences}
+			>
+				<Globe size={18} strokeWidth={1.5} aria-hidden="true" />
+			</button>
+			<button
+				type="button"
+				class="glass-icon-btn"
+				aria-label={t('Foto aus Mediathek wählen')}
 				tabindex={hidden ? -1 : 0}
 				onclick={() => fileInputEl?.click()}
 			>
@@ -60,7 +73,7 @@
 			<button
 				type="button"
 				class="glass-icon-btn"
-				aria-label="Labor öffnen"
+				aria-label={t('Labor öffnen')}
 				tabindex={hidden ? -1 : 0}
 				onclick={onOpenLab}
 			>
@@ -74,7 +87,7 @@
 		class="sr-only"
 		type="file"
 		accept="image/*"
-		aria-label="Foto aus Mediathek wählen"
+		aria-label={t('Foto aus Mediathek wählen')}
 		tabindex="-1"
 		onchange={handleFileChange}
 	/>
@@ -104,7 +117,7 @@
 		min-height: 48px;
 		padding: 5px 6px;
 		display: grid;
-		grid-template-columns: 1fr auto 1fr;
+		grid-template-columns: auto 1fr auto;
 		align-items: center;
 		gap: 8px;
 		border-radius: var(--radius-pill);
@@ -192,6 +205,11 @@
 	.unit-btn:focus-visible {
 		outline: 2px solid rgba(255, 255, 255, 0.9);
 		outline-offset: 2px;
+	}
+
+	@media (max-width: 364px) {
+		.top-title { display: none; }
+		.actions-slot { grid-column: 3; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

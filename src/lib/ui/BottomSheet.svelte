@@ -27,6 +27,8 @@
 </script>
 
 <script lang="ts">
+	import { t } from '#lib/state/i18n.ts';
+	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import X from 'lucide-svelte/icons/x';
 	import type { Snippet } from 'svelte';
 
@@ -60,7 +62,7 @@
 		footer,
 	}: Props = $props();
 
-	let resolvedCloseLabel = $derived(closeLabel ?? `${title ?? label} schließen`);
+	let resolvedCloseLabel = $derived(closeLabel ?? (settingsStore.language === 'de' ? `${title ?? label} schließen` : t('Schließen')));
 
 	$effect(() => {
 		if (!open || !onClose) return;
