@@ -11,7 +11,7 @@
 		calculateUnits,
 		getDefaultPortion,
 	} from '#lib/core/be/calculator.ts';
-	import { mealStore } from '#lib/state/meal.svelte.ts';
+	import { createMealEntryId, mealStore } from '#lib/state/meal.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { ConfirmationSubject, MealEntry } from '#lib/types/index.ts';
 	import BottomSheet from './BottomSheet.svelte';
@@ -80,6 +80,11 @@
 	);
 	let amountUnit = $derived(isLiquid ? 'ml' : 'g');
 	let title = $derived(subject.kind === 'food' ? subject.food.nameDe : subject.name);
+	let displayTitle = $derived(
+		subject.source === 'barcode' || (subject.kind === 'food' && subject.food.id.startsWith('custom-'))
+			? title
+			: t(title)
+	);
 
 	let variants = $derived(subject.kind === 'food' ? (subject.food.variants ?? []) : []);
 	let selectedVariantId = $state<string | null>(null);
@@ -257,7 +262,7 @@
 		const combinedVariantLabel = labelParts.length > 0 ? labelParts.join(' · ') : undefined;
 
 		const entry: MealEntry = {
-			id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+			id: createMealEntryId(),
 			timestamp: new Date().toISOString(),
 			name: title,
 			source: subject.source,
@@ -300,7 +305,7 @@
 					<FoodIcon kind={subject.source === 'barcode' ? 'barcode' : 'label'} size={18} />
 				{/if}
 			</span>
-			<h2 class="food-title">{subject.source === 'barcode' ? title : t(title)}</h2>
+			<h2 class="food-title">{displayTitle}</h2>
 		</div>
 		<span class="kh-meta tabular">{decimal(activeKhPer100g)} g / 100 {amountUnit}</span>
 	{/snippet}

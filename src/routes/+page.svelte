@@ -2,6 +2,8 @@
 	import { t, decimal, itemCount } from '#lib/state/i18n.ts';
 	import { getDefaultPortion } from '#lib/core/be/calculator.ts';
 	import { recordBenchmark } from '#lib/core/observability/diagnostics.ts';
+	import { customFoodsStore } from '#lib/state/customFoods.svelte.ts';
+	import { savedMealsStore } from '#lib/state/savedMeals.svelte.ts';
 	import { favoritesStore } from '#lib/state/favorites.svelte.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
@@ -10,6 +12,7 @@
 	import BrowseSheet, { type BrowseTab } from '#lib/ui/BrowseSheet.svelte';
 	import CameraView from '#lib/ui/CameraView.svelte';
 	import PreferencesSheet from '#lib/ui/PreferencesSheet.svelte';
+	import SavedMeals from '#lib/ui/SavedMeals.svelte';
 	import MealSheet from '#lib/ui/MealSheet.svelte';
 	import ObservabilitySheet from '#lib/ui/ObservabilitySheet.svelte';
 	import ResultSheet from '#lib/ui/ResultSheet.svelte';
@@ -153,6 +156,7 @@
 		const subject = sessionStore.selectedSubject;
 		if (!subject || subject.kind !== 'food') return;
 		const food = subject.food;
+		if (food.id.startsWith('custom-')) return;
 		if (!food.nameDe.trim() || !Number.isFinite(food.khPer100g)) return;
 		favoritesStore.record({
 			id: food.id,
@@ -175,7 +179,10 @@
 		const unitMode = settingsStore.unitMode;
 		const val = unitMode === 'BE' ? entry.be : entry.ke;
 		sessionStore.reset();
-		showToast(`${entry.source === 'barcode' ? entry.name : t(entry.name)} (+${decimal(val)} ${unitMode}) ${t('hinzugefügt')}`);
+		const name = entry.source === 'barcode' || entry.foodId?.startsWith('custom-')
+			? entry.name
+			: t(entry.name);
+		showToast(`${name} (+${decimal(val)} ${unitMode}) ${t('hinzugefügt')}`);
 	}
 
 	function handleAddMore() {
@@ -189,6 +196,11 @@
 	});
 </script>
 
+<svelte:window onstorage={({ key }) => {
+	customFoodsStore.sync(key);
+	savedMealsStore.sync(key);
+}} />
+
 <main class="optic-app">
 	<CameraView
 		dimmed={hasActiveSheet}
@@ -199,7 +211,6 @@
 		onOpenDrinks={() => openBrowse('getraenke')}
 		onOpenSearch={() => openBrowse('all')}
 		onOpenPreferences={() => (preferencesOpen = true)}
-		onOpenLab={() => (labOpen = true)}
 	/>
 
 	{#if sessionStore.step === 'suggestions'}
@@ -227,10 +238,26 @@
 		initialTab={browseTab}
 		onClose={() => (browseOpen = false)}
 		onPickFood={handlePickFromBrowse}
-	/>
+	>
+		{#snippet savedMeals()}
+			<SavedMeals onLoad={() => {
+				browseOpen = false;
+				liveBarcodeSeq += 1;
+				sessionStore.reset();
+				mealOpen = true;
+			}} />
+		{/snippet}
+	</BrowseSheet>
 
 	<MealSheet open={mealOpen} onClose={() => (mealOpen = false)} />
-	<PreferencesSheet open={preferencesOpen} onClose={() => (preferencesOpen = false)} />
+	<PreferencesSheet
+		open={preferencesOpen}
+		onClose={() => (preferencesOpen = false)}
+		onOpenLab={() => {
+			preferencesOpen = false;
+			labOpen = true;
+		}}
+	/>
 	<ObservabilitySheet open={labOpen} onClose={() => (labOpen = false)} />
 
 	{#if mealStore.count > 0 && !hasActiveSheet}
@@ -272,7 +299,10 @@
 		backdrop-filter: var(--glass-blur);
 		-webkit-backdrop-filter: var(--glass-blur);
 		border: 1px solid var(--glass-border);
-		white-space: nowrap;
+		width: max-content;
+		max-width: calc(100% - 24px);
+		overflow-wrap: anywhere;
+		text-align: center;
 		pointer-events: none;
 	}
 

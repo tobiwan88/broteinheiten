@@ -1,7 +1,7 @@
 const OPFS_DIR_NAME = 'broteinheiten-models';
 const CACHE_API_NAME = 'broteinheiten-models-v1';
 const CACHE_URL_PREFIX = 'https://broteinheiten.local/models/';
-const FETCH_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 120_000;
 
 export interface CacheStatus {
   backend: 'opfs' | 'cache-api' | 'none';
@@ -331,7 +331,7 @@ async function listCacheApiEntries(): Promise<{ name: string; bytes: number }[]>
 }
 
 export async function getModelCacheStatus(): Promise<CacheStatus> {
-  const opfsEntries = await listOpfsEntries();
+  const opfsEntries = (await listOpfsEntries()).filter((entry) => entry.bytes > 0);
   if (opfsEntries.length > 0) {
     return {
       backend: 'opfs',

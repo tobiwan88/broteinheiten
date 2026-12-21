@@ -2,15 +2,9 @@
 	import { t } from '#lib/state/i18n.ts';
 	import Copy from 'lucide-svelte/icons/copy';
 	import Download from 'lucide-svelte/icons/download';
-	import { loadBlsCatalog } from '#lib/core/catalog/bls.ts';
 	import { FOOD_PACKS } from '#lib/core/catalog/foods.ts';
 	import { formatBytes } from '#lib/core/catalog/meta.ts';
-	import {
-		clearModelCache,
-		fetchModelWithCache,
-		getModelCacheStatus,
-		type CacheStatus,
-	} from '#lib/core/ml/cache.ts';
+	import { clearModelCache, type CacheStatus } from '#lib/core/ml/cache.ts';
 	import { releaseMlResources } from '#lib/core/ml/pipeline.ts';
 	import {
 		clearBenchmarkHistory,
@@ -20,6 +14,7 @@
 	} from '#lib/core/observability/diagnostics.ts';
 	import { clearSpans, getSpanSummary } from '#lib/core/observability/spans.ts';
 	import { getVitalsSnapshot } from '#lib/core/observability/vitals.ts';
+	import { offlineStore } from '#lib/state/offline.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type {
 		BenchmarkRun,
@@ -36,12 +31,7 @@
 
 	let { open, onClose }: Props = $props();
 
-	const VISION_MODEL_KEY = 'mobileclip2-s0-vision-fp32.onnx';
-	const VISION_MODEL_URL =
-		'https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/main/vision_model.onnx';
-
 	let diag = $state<DeviceDiagnostics | null>(null);
-	let cache = $state<CacheStatus | null>(null);
 	let vitals = $state<WebVitalsSnapshot | null>(null);
 	let spanSummary = $state<SpanSummaryEntry[]>([]);
 	let runs = $state<BenchmarkRun[]>([]);
@@ -49,12 +39,12 @@
 	let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 	let loadSeq = 0;
 
-	let preparingOffline = $state(false);
-	let offlineProgressText = $state<string | null>(null);
-	let offlineProgressRatio = $state<number>(0);
-	let offlineReady = $derived(
-		Boolean(cache?.cachedModels.some((entry) => entry.name === VISION_MODEL_KEY && entry.bytes > 0))
-	);
+	let offlineItems = $derived([
+		{ key: 'catalog', label: t('Katalog & Daten'), ready: offlineStore.readiness.catalog },
+		{ key: 'wasm', label: t('Basis-WASM'), ready: offlineStore.readiness.wasm },
+		{ key: 'ocr', label: t('OCR-Dateien'), ready: offlineStore.readiness.ocr },
+		{ key: 'model', label: t('Vision-Modell'), ready: offlineStore.readiness.model },
+	] as const);
 
 	function showFeedback(text: string) {
 		feedback = text;
@@ -70,13 +60,9 @@
 		vitals = getVitalsSnapshot();
 		spanSummary = getSpanSummary();
 		runs = getBenchmarkHistory();
-		const [nextDiag, nextCache] = await Promise.all([
-			getDeviceDiagnostics(),
-			getModelCacheStatus(),
-		]);
+		const [nextDiag] = await Promise.all([getDeviceDiagnostics(), offlineStore.refresh()]);
 		if (seq !== loadSeq || !open) return;
 		diag = nextDiag;
-		cache = nextCache;
 	}
 
 	$effect(() => {
@@ -84,9 +70,6 @@
 		void refreshAll();
 		return () => {
 			loadSeq += 1;
-			preparingOffline = false;
-			offlineProgressText = null;
-			offlineProgressRatio = 0;
 			if (feedbackTimer) {
 				clearTimeout(feedbackTimer);
 				feedbackTimer = null;
@@ -131,9 +114,8 @@
 	async function handleClearCache() {
 		const seq = loadSeq;
 		await clearModelCache();
-		const nextCache = await getModelCacheStatus();
+		await offlineStore.refresh();
 		if (seq !== loadSeq || !open) return;
-		cache = nextCache;
 		showFeedback(t('Modell-Cache geleert.'));
 	}
 
@@ -143,55 +125,13 @@
 	}
 
 	async function handlePrepareOffline() {
-		if (preparingOffline) return;
 		const seq = loadSeq;
-		preparingOffline = true;
-		offlineProgressRatio = 0.05;
-		offlineProgressText = t('Speicher sichern …');
-
-		try {
-			try {
-				await navigator.storage?.persist?.();
-			} catch {
-				// Persistence API unsupported or declined
-			}
-			if (seq !== loadSeq || !open) return;
-
-			offlineProgressRatio = 0.15;
-			offlineProgressText = t('BLS-Katalog laden …');
-			await loadBlsCatalog();
-			if (seq !== loadSeq || !open) return;
-
-			offlineProgressRatio = 0.25;
-			offlineProgressText = t('Vision-Modell laden …');
-			await fetchModelWithCache(VISION_MODEL_KEY, VISION_MODEL_URL, (loaded, total) => {
-				if (seq !== loadSeq || !open) return;
-				if (total && total > 0) {
-					offlineProgressRatio = 0.25 + 0.75 * Math.min(1, loaded / total);
-					offlineProgressText = `${t('Vision-Modell')} (${formatBytes(loaded)} / ${formatBytes(total)})`;
-				} else {
-					offlineProgressText = `${t('Vision-Modell')} (${formatBytes(loaded)})`;
-				}
-			});
-			if (seq !== loadSeq || !open) return;
-
-			const nextCache = await getModelCacheStatus();
-			if (seq !== loadSeq || !open) return;
-			cache = nextCache;
-			offlineProgressRatio = 1;
-			offlineProgressText = null;
+		const ok = await offlineStore.prepare();
+		if (seq !== loadSeq || !open) return;
+		if (ok) {
 			showFeedback(t('Offline bereit.'));
-		} catch (err) {
-			if (seq !== loadSeq || !open) return;
-			offlineProgressText = null;
-			offlineProgressRatio = 0;
-			showFeedback(
-				err instanceof Error ? err.message : t('Offline-Vorbereitung fehlgeschlagen.')
-			);
-		} finally {
-			if (seq === loadSeq && open) {
-				preparingOffline = false;
-			}
+		} else if (offlineStore.error) {
+			showFeedback(offlineStore.error);
 		}
 	}
 
@@ -377,17 +317,33 @@
 		<div class="diag-list">
 			<div class="diag-kv">
 				<span class="diag-kv-key">{t('Offline-Status')}</span>
-				<span class={['diag-kv-val', offlineReady && 'status-ready']}>
-					{preparingOffline
+				<span
+					class={[
+						'diag-kv-val',
+						offlineStore.isReady && 'status-ready',
+						!offlineStore.preparing && offlineStore.error && 'status-error',
+					]}
+				>
+					{offlineStore.preparing
 						? t('Wird vorbereitet …')
-						: offlineReady
+						: offlineStore.isReady
 							? t('Offline bereit')
-							: t('Noch nicht geladen')}
+							: offlineStore.error
+								? t('Offline-Vorbereitung fehlgeschlagen.')
+								: offlineStore.isPartial
+									? t('Teilweise geladen')
+									: t('Noch nicht geladen')}
+				</span>
+			</div>
+			<div class="diag-kv">
+				<span class="diag-kv-key">{t('Katalog & Daten')} / WASM / OCR / {t('Vision-Modell')}</span>
+				<span class="diag-kv-val">
+					{offlineItems.map((item) => `${item.label}: ${item.ready ? t('Bereit') : t('Fehlt')}`).join(' · ')}
 				</span>
 			</div>
 			<div class="diag-kv">
 				<span class="diag-kv-key">{t('Modell-Cache')}</span>
-				<span class="diag-kv-val tabular">{formatCacheLabel(cache)}</span>
+				<span class="diag-kv-val tabular">{formatCacheLabel(offlineStore.cacheStatus)}</span>
 			</div>
 			<div class="diag-kv">
 				<span class="diag-kv-key">{t('Plattform')}</span>
@@ -408,29 +364,34 @@
 				</span>
 			</div>
 		</div>
-		{#if preparingOffline && offlineProgressText}
+		{#if offlineStore.preparing && offlineStore.progressLabel}
 			<div class="offline-progress" role="status">
-				<span class="offline-progress-label tabular">{offlineProgressText}</span>
+				<span class="offline-progress-label tabular">{offlineStore.progressLabel}</span>
 				<div class="offline-progress-track">
 					<div
 						class="offline-progress-fill"
-						style:width={`${Math.round(Math.min(1, Math.max(0, offlineProgressRatio)) * 100)}%`}
+						style:width={`${Math.round(Math.min(1, Math.max(0, offlineStore.progress)) * 100)}%`}
 					></div>
 				</div>
 			</div>
+		{/if}
+		{#if offlineStore.error && !offlineStore.preparing}
+			<div class="bench-error" role="alert">{offlineStore.error}</div>
 		{/if}
 		<div class="lab-actions">
 			<button
 				type="button"
 				class="lab-btn-primary btn-compact"
-				disabled={preparingOffline}
+				disabled={offlineStore.preparing}
 				onclick={handlePrepareOffline}
 			>
-				{preparingOffline
+				{offlineStore.preparing
 					? t('Lädt …')
-					: offlineReady
+					: offlineStore.isReady
 						? t('Offline bereit')
-						: t('Offline bereitmachen')}
+						: offlineStore.error
+							? t('Erneut versuchen')
+							: t('Offline bereitmachen')}
 			</button>
 		</div>
 		<div class="lab-actions">
@@ -704,6 +665,10 @@
 
 	.status-ready {
 		color: var(--accent);
+	}
+
+	.status-error {
+		color: var(--danger);
 	}
 
 	.offline-progress {

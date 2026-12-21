@@ -14,7 +14,7 @@ import { DEFAULT_ENABLED_PACKS, normalizeEnabledPacks } from '../catalog/foods.t
 import { markInferenceEnd, markInferenceStart, recordBenchmark } from '../observability/diagnostics.ts';
 import { startSpan } from '../observability/spans.ts';
 import { runPrecheck } from './precheck.ts';
-import { runVision, terminateVisionWorker } from './vision.ts';
+import { prepareVisionModel, runLiveVisionFrame, runVision, terminateVisionWorker } from './vision.ts';
 
 let ocrModulePromise: Promise<typeof import('./ocr.ts')> | null = null;
 
@@ -45,6 +45,20 @@ function enqueueExclusiveMl<T>(task: () => Promise<T>): Promise<T> {
     () => undefined
   );
   return next;
+}
+
+export function prepareOfflineModel(onProgress: (progress: number) => void): Promise<void> {
+  return enqueueExclusiveMl(async () => {
+    await terminateOcrIfLoaded();
+    return prepareVisionModel(onProgress);
+  });
+}
+
+export function runExclusiveLiveFrame(...args: Parameters<typeof runLiveVisionFrame>) {
+  return enqueueExclusiveMl(async () => {
+    await terminateOcrIfLoaded();
+    return runLiveVisionFrame(...args);
+  });
 }
 
 function runExclusiveVision(

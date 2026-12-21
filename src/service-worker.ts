@@ -41,10 +41,11 @@ function isCacheableResponse(response: Response): boolean {
 
 async function cacheFirst(request: Request, cacheName: string): Promise<Response> {
 	const cache = await caches.open(cacheName);
-	// Same-origin hashed modules are identical for preload and import requests,
+	// Static modules are identical for prefetch, worker and import requests,
 	// even when the server sends Vary: Origin.
-	const immutableAsset = new URL(request.url).pathname.startsWith('/_app/immutable/');
-	const cached = await cache.match(request, { ignoreVary: immutableAsset });
+	const moduleAsset = cacheName === RUNTIME_CACHE_NAME ||
+		new URL(request.url).pathname.startsWith('/_app/immutable/');
+	const cached = await cache.match(request, { ignoreVary: moduleAsset });
 	if (cached) return cached;
 
 	const response = await fetch(request);
@@ -66,6 +67,11 @@ async function networkFirst(request: Request, fallbackPath?: string): Promise<Re
 		const cached = await cache.match(request);
 		if (cached) return cached;
 
+		// Assets cached during optional offline setup before SW activation live here
+		const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
+		const runtimeCached = await runtimeCache.match(request);
+		if (runtimeCached) return runtimeCached;
+
 		if (fallbackPath) {
 			const fallback = await cache.match(fallbackPath);
 			if (fallback) return fallback;
@@ -78,7 +84,9 @@ sw.addEventListener('install', (event) => {
 	event.waitUntil(
 		(async () => {
 			const cache = await caches.open(CACHE_NAME);
-			await Promise.allSettled(PRECACHE_URLS.map((url) => cache.add(url)));
+			// A failed update must leave the previous working shell, catalog and
+			// embeddings active. Cache.addAll commits the new set atomically.
+			await cache.addAll(PRECACHE_URLS);
 			await sw.skipWaiting();
 		})()
 	);

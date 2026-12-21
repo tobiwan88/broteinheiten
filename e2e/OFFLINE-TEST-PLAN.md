@@ -80,7 +80,7 @@
 
 ## 4. Flugmodus-Checkliste (echtes Gerät) + Top-3
 
-Vorab iPhone: Flugmodus **an**, WLAN aus (nicht nur WLAN-Knopf), App vom Home-Screen starten. Android: Flugmodus an, Chrome-PWA vom Launcher starten. Labor (`TopOverlay → Labor öffnen`) für Cache-Spans/Latenzen offen halten.
+Vorab iPhone: Flugmodus **an**, WLAN aus (nicht nur WLAN-Knopf), App vom Home-Screen starten. Android: Flugmodus an, Chrome-PWA vom Launcher starten. Labor (`Globus → Labor öffnen`) für Cache-Spans/Latenzen offen halten.
 
 | # | Schritt | iPhone (Safari-PWA) | Android (Chrome-PWA) | Ergebnis |
 |---|---|---|---|---|

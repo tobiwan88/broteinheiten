@@ -1,5 +1,11 @@
+import { preferenceMessages } from './preferenceMessages.ts';
+import { savedMealMessages } from './savedMealMessages.ts';
+import { customFoodMessages } from './customFoodMessages.ts';
 // German source text maps to English and Russian, in that order.
 export const messages: Readonly<Record<string, readonly [string, string]>> = {
+	...preferenceMessages,
+	...savedMealMessages,
+	...customFoodMessages,
 	"Sprache & Installation": ["Language & installation", "Язык и установка"],
 	"Sprache": ["Language", "Язык"],
 	"App installieren": ["Install app", "Установить приложение"],

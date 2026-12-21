@@ -3,11 +3,11 @@
 	import { untrack } from 'svelte';
 	import { estimateFoodUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
+	import { runExclusiveLiveFrame } from '#lib/core/ml/pipeline.ts';
 	import { releaseCanvas } from '#lib/core/ml/image.ts';
 	import {
 		isLikelyFood,
 		resetLiveVisionCanvas,
-		runLiveVisionFrame,
 		type LiveVisionOptions,
 	} from '#lib/core/ml/vision.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
@@ -25,7 +25,6 @@
 		onOpenDrinks: () => void;
 		onOpenSearch: () => void;
 		onOpenPreferences: () => void;
-		onOpenLab: () => void;
 	}
 
 	let {
@@ -36,7 +35,7 @@
 		onLiveBarcode,
 		onOpenDrinks,
 		onOpenSearch,
-		onOpenPreferences, onOpenLab,
+		onOpenPreferences,
 	}: Props = $props();
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
@@ -185,7 +184,7 @@
 				}
 			}
 
-			const res = await runLiveVisionFrame(el, options, (progress) => {
+			const res = await runExclusiveLiveFrame(el, options, (progress) => {
 				if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed || hasFirstFrame) {
 					return;
 				}
@@ -477,7 +476,7 @@
 		</div>
 	{/if}
 
-	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenPreferences} {onOpenLab} hidden={dimmed} />
+	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenPreferences} hidden={dimmed} />
 
 	<BottomDock
 		{cameraReady}

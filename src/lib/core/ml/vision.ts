@@ -66,11 +66,13 @@ export interface LiveVisionResult {
   inferenceMs: number;
 }
 
-interface PendingRequest {
-  resolve: (value: Omit<VisionInferenceResult, 'preprocessMs' | 'imageWidth' | 'imageHeight'>) => void;
+type PendingRequest = {
   reject: (err: Error) => void;
   onProgress?: (p: VisionProgress) => void;
-}
+} & (
+  | { prepared: () => void }
+  | { resolve: (value: Omit<VisionInferenceResult, 'preprocessMs' | 'imageWidth' | 'imageHeight'>) => void }
+);
 
 let worker: Worker | null = null;
 let nextRequestId = 1;
@@ -113,6 +115,16 @@ function getOrCreateWorker(): Worker {
       return;
     }
 
+    if ('prepared' in req) {
+      if (msg.type === 'prepared') req.prepared();
+      else req.reject(new Error('Unexpected inference response'));
+      return;
+    }
+    if (msg.type !== 'result') {
+      req.reject(new Error('Unexpected preparation response'));
+      return;
+    }
+
     req.resolve({
       candidates: msg.candidates,
       anchorScores: msg.anchorScores,
@@ -144,6 +156,19 @@ function getOrCreateWorker(): Worker {
 
   worker = instance;
   return instance;
+}
+
+export function prepareVisionModel(onProgress: (progress: number) => void): Promise<void> {
+  const instance = getOrCreateWorker();
+  const requestId = nextRequestId++;
+  return new Promise((prepared, reject) => {
+    pending.set(requestId, {
+      prepared,
+      reject,
+      onProgress: ({ progress }) => onProgress(progress ?? 0),
+    });
+    instance.postMessage({ type: 'prepare', requestId } satisfies VisionWorkerRequest);
+  });
 }
 
 function rgbaToChwBuffer(data: Uint8ClampedArray): ArrayBuffer {

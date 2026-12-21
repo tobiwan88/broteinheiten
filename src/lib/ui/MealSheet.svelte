@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { t, decimal } from '#lib/state/i18n.ts';
+	import BookmarkPlus from 'lucide-svelte/icons/bookmark-plus';
 	import Trash2 from 'lucide-svelte/icons/trash-2';
 	import { calculateUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
+	import { MAX_SAVED_MEAL_NAME_LENGTH, savedMealsStore } from '#lib/state/savedMeals.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { MealEntry } from '#lib/types/index.ts';
 	import BottomSheet from './BottomSheet.svelte';
@@ -16,8 +18,29 @@
 
 	let { open, onClose }: Props = $props();
 
+	let saving = $state(false);
+	let templateName = $state('');
+	let saveError = $state('');
+	let savedNotice = $state('');
+	let nameInputEl = $state<HTMLInputElement | null>(null);
+
 	let unitMode = $derived(settingsStore.unitMode);
 	let totalPrimary = $derived(unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe);
+
+	$effect(() => {
+		if (!open) {
+			saving = false;
+			templateName = '';
+			saveError = '';
+			savedNotice = '';
+		}
+	});
+
+	$effect(() => {
+		if (saving && nameInputEl) {
+			nameInputEl.focus();
+		}
+	});
 
 	function formatTime(iso: string): string {
 		const date = new Date(iso);
@@ -33,10 +56,60 @@
 		return entry.foodId && FOOD_MAP[entry.foodId]?.isLiquid ? 'ml' : 'g';
 	}
 
+	function formatEntryName(entry: MealEntry): string {
+		if (
+			entry.source === 'barcode' ||
+			entry.foodId?.startsWith('custom-') ||
+			entry.id.startsWith('custom-')
+		) {
+			return entry.name;
+		}
+		return t(entry.name);
+	}
+
+	function openSaveForm() {
+		saving = true;
+		templateName = '';
+		saveError = '';
+		savedNotice = '';
+	}
+
+	function cancelSave() {
+		saving = false;
+		templateName = '';
+		saveError = '';
+	}
+
+	function handleSaveTemplate(event: SubmitEvent) {
+		event.preventDefault();
+		const trimmed = templateName.trim();
+		if (!trimmed) {
+			saveError = t('Bitte einen Namen eingeben.');
+			return;
+		}
+		const saved = savedMealsStore.save(trimmed, mealStore.entries);
+		if (!saved) {
+			saveError = t('Speichern nicht möglich.');
+			return;
+		}
+		saving = false;
+		templateName = '';
+		saveError = '';
+		savedNotice = t('Gespeichert');
+	}
+
+	function handleClearMeal() {
+		mealStore.clear();
+		saving = false;
+		templateName = '';
+		saveError = '';
+		savedNotice = '';
+	}
+
 	let entryRows = $derived(
 		mealStore.entries.map((entry) => ({
 			entry,
-			name: entry.source === 'barcode' ? entry.name : t(entry.name),
+			name: formatEntryName(entry),
 			category: getEntryCategory(entry),
 			amountUnit: getEntryUnit(entry),
 		}))
@@ -103,8 +176,54 @@
 			{/each}
 		</ul>
 
+		{#if saving}
+			<form class="save-form" data-testid="saved-meal-save-form" onsubmit={handleSaveTemplate}>
+				<input
+					bind:this={nameInputEl}
+					type="text"
+					class="save-input"
+					aria-label={t('Name der Mahlzeit')}
+					placeholder={t('z. B. Frühstück')}
+					maxlength={MAX_SAVED_MEAL_NAME_LENGTH}
+					data-testid="saved-meal-name-input"
+					bind:value={templateName}
+				/>
+				<button type="submit" class="save-submit-btn" data-testid="saved-meal-save-submit">
+					{t('Speichern')}
+				</button>
+				<button
+					type="button"
+					class="save-cancel-btn"
+					data-testid="saved-meal-save-cancel"
+					onclick={cancelSave}
+				>
+					{t('Abbrechen')}
+				</button>
+			</form>
+			{#if saveError}
+				<p class="save-error" role="alert">{saveError}</p>
+			{/if}
+		{:else}
+			<div class="save-bar">
+				<button
+					type="button"
+					class="save-trigger-btn"
+					data-testid="saved-meal-open-save"
+					onclick={openSaveForm}
+				>
+					<BookmarkPlus size={15} />
+					<span>{t('Mahlzeit speichern')}</span>
+				</button>
+				{#if savedNotice}
+					<span class="saved-notice" role="status" data-testid="saved-meal-saved-notice">
+						{savedNotice}
+					</span>
+				{/if}
+			</div>
+		{/if}
+
 		<div class="sheet-footer-actions">
-			<button type="button" class="clear-btn" onclick={() => mealStore.clear()}>
+			<button type="button" class="clear-btn" onclick={handleClearMeal}>
 				<Trash2 size={15} />
 				<span>{t('Leeren')}</span>
 			</button>
@@ -227,6 +346,87 @@
 
 	.icon-delete:hover {
 		background: rgba(180, 35, 24, 0.08);
+		color: var(--danger);
+	}
+
+	.save-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+	}
+
+	.save-trigger-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 38px;
+		padding: 0 12px;
+		border-radius: 12px;
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+		color: var(--sheet-text);
+		font-size: 0.86rem;
+		font-weight: 500;
+	}
+
+	.save-trigger-btn:hover {
+		background: rgba(27, 35, 38, 0.06);
+	}
+
+	.saved-notice {
+		font-size: 0.84rem;
+		font-weight: 600;
+		color: var(--accent);
+	}
+
+	.save-form {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.save-input {
+		flex: 1 1 160px;
+		min-width: 0;
+		min-height: 40px;
+		padding: 0 12px;
+		border-radius: 12px;
+		background: #ffffff;
+		border: 1px solid var(--sheet-hairline);
+		font-size: 16px;
+		color: var(--sheet-text);
+	}
+
+	.save-input:focus {
+		outline: none;
+		border-color: var(--accent);
+	}
+
+	.save-submit-btn,
+	.save-cancel-btn {
+		min-height: 40px;
+		padding: 0 13px;
+		border-radius: 12px;
+		font-size: 0.86rem;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.save-submit-btn {
+		background: var(--accent);
+		color: var(--accent-text);
+	}
+
+	.save-cancel-btn {
+		background: var(--sheet-surface);
+		border: 1px solid var(--sheet-hairline);
+		color: var(--sheet-text-muted);
+	}
+
+	.save-error {
+		font-size: 0.82rem;
 		color: var(--danger);
 	}
 
