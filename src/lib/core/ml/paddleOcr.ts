@@ -7,7 +7,9 @@ import {
   rejectCarbs,
   type LabelReading,
   type PageOptions,
+  useRunningText,
 } from './labelReading.ts';
+import { readRunningText } from './runningText.ts';
 import type { TablePass } from './labelTable.ts';
 import { createCanvas, openLabelImage, type LabelImage } from './ocrImage.ts';
 import { MAX_MS_BEFORE_SECOND_FRAME, SECOND_FRAME_TEXT_HEIGHT, toOcrResult } from './ocrResult.ts';
@@ -242,6 +244,8 @@ interface ScriptReading {
   reading: LabelReading;
   script: ReadableScript;
   quarter: Quarter;
+  /** The value comes from a sentence: the table reader cannot find it again in a second frame */
+  fromRunningText: boolean;
 }
 
 /** Reads the label in one script. Only values that the table itself proves count. */
@@ -287,8 +291,22 @@ async function readInScript(
     // The Cyrillic model also reads Latin text, but there it gets one value in six wrong
     const isForeign = script === 'cyrillic' && !hasCyrillic(rawText);
     const isCertified = reading.parsed.khSupport === 'table' && !isForeign;
-    const certified = isCertified ? reading : rejectCarbs(reading);
-    return { reading: { ...certified, rawText }, script, quarter };
+    // Russian labels often print their values as sentences instead of a table
+    const sentence =
+      !isCertified && script === 'cyrillic' && !isForeign
+        ? readRunningText(printed.values())
+        : undefined;
+    const certified = isCertified
+      ? reading
+      : sentence
+        ? useRunningText(reading, sentence)
+        : rejectCarbs(reading);
+    return {
+      reading: { ...certified, rawText },
+      script,
+      quarter,
+      fromRunningText: sentence !== undefined,
+    };
   } finally {
     image.dispose();
   }
@@ -390,6 +408,7 @@ export async function runPaddleOcr(
       secondFrame &&
       table &&
       result.reading.parsed.khPer100g !== undefined &&
+      !result.fromRunningText &&
       elapsed() <= MAX_MS_BEFORE_SECOND_FRAME &&
       !(await isConfirmedInFrame(client, secondFrame, result, table.region))
     ) {

@@ -534,7 +534,7 @@ Schalter im Labor, standardmäßig aus (`be_ocr_engine`). Gemessen über den Weg
 
 - **Kyrillisches Modell:** nur mit Tabellenwerten eslav v5 64 / 0, cyrillic v5 63 / 0, metrika tiny 67 / 1, metrika small 73 / 1. Also eslav: kein falscher Wert, davon die meisten richtigen, und das kleinere der beiden. metrika tiny bestimmt nur die Schrift.
 - **Zweiter Versuch mit der anderen Schrift:** eslav las auf rein lateinischen Etiketten 5 von 31 Werten falsch. Seine Werte zählen darum nur, wenn es selbst mindestens acht kyrillische Buchstaben gelesen hat; ohne kyrillische Buchstaben in der Stichprobe entfällt der Versuch. Ohne diese Regel: 778 / 13 / 251. Sie entstand an denselben Fotos.
-- **Fließtext** wird auf kyrillischen Etiketten übergangen, der Leser aus `prose.mjs` ist nicht eingebaut. Er brächte mit eslav laut Einzellauf 135 / 0 / 155.
+- **Fließtext:** `runningText.ts` liest Werte aus Sätzen auf kyrillischen Etiketten, wenn die Tabelle keinen belegt und die Energiebilanz genau einen zulässt. Russisch über den App-Weg damit 109 / 0 / 181 statt 63 / 0 / 227. Die Regeln entstanden an denselben Fotos.
 - **Wortschatz:** `labelScript.ts` übersetzt kyrillische Namen und Einheiten vor dem Tabellenleser. Tesseract liest deshalb unverändert.
 - **Allein, je 40 Fotos, M4-Desktop:** deutsch PP-OCR Median 2,2 s, Spitze 875 MB, Tesseract 1,6 s, 730 MB; russisch 4,4 s, 975 MB gegen 3,9 s, 676 MB. PP-OCR startet dabei für jedes Foto neu. Auf dem iPhone noch nicht gemessen.
 

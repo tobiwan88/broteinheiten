@@ -4,6 +4,7 @@ import { mentionsPer100 } from './nutritionColumns.ts';
 import { parseNutritionText, type ParsedNutrition } from './nutritionParser.ts';
 import type { OcrImageOptions } from './ocrImage.ts';
 import { locateTable, toRegion, type OcrWord, type TableRegion } from './tableLayout.ts';
+import type { RunningTextValue } from './runningText.ts';
 
 export interface PageOptions extends OcrImageOptions {
   /**
@@ -48,6 +49,7 @@ const CLEANED: PageOptions = { maxDimension: 1700, enlarge: true, clean: true, l
 /** Different character sizes make Tesseract stumble over different places. */
 const TABLE_TEXT_HEIGHTS = [32, 56] as const;
 const MAX_DIFFERENCE = 0.2;
+const LIQUID_BASIS = 'Werte scheinen sich auf 100 ml zu beziehen (Getränk/Flüssigkeit).';
 const NOT_RECOGNIZED = 'Kohlenhydrate pro 100 g konnten nicht sicher erkannt werden.';
 
 function agrees(a: ParsedNutrition, b: ParsedNutrition): boolean {
@@ -105,7 +107,7 @@ function fromTable(
       servingGrams === undefined ? undefined : Math.round(servingGrams * khPer100g) / 100,
     isLiquid: isLiquid || undefined,
     detectedLines,
-    warnings: isLiquid ? ['Werte scheinen sich auf 100 ml zu beziehen (Getränk/Flüssigkeit).'] : [],
+    warnings: isLiquid ? [LIQUID_BASIS] : [],
     ...(ingredients ? { ingredients } : {}),
   };
 }
@@ -183,6 +185,22 @@ export async function readNutritionLabel(source: LabelSource): Promise<LabelRead
 export function rejectCarbs(reading: LabelReading): LabelReading {
   const { parsed } = reading;
   return { ...reading, parsed: withoutCarbs(parsed), unconfirmedSugar: parsed.sugarPer100g };
+}
+
+/** Takes over a value that running text proves by its energy balance, where the table proved none. */
+export function useRunningText(reading: LabelReading, value: RunningTextValue): LabelReading {
+  const { khPer100g, kcalPer100g, isLiquid } = value;
+  const { detectedLines, ingredients } = reading.parsed;
+  const parsed: ParsedNutrition = {
+    khPer100g,
+    kcalPer100g,
+    khSupport: 'energy',
+    isLiquid: isLiquid || undefined,
+    detectedLines,
+    warnings: isLiquid ? [LIQUID_BASIS] : [],
+    ...(ingredients ? { ingredients } : {}),
+  };
+  return { ...reading, parsed };
 }
 
 /**
