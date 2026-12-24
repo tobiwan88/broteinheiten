@@ -28,6 +28,7 @@ test('the experimental reader is off, loads only what it needs and finds out the
 	page.on('request', (request) => requests.push(request.url()));
 	page.on('worker', (worker) => requests.push(worker.url()));
 
+	page.on('console', (m) => process.stdout.write(`PAGE ${m.text()}\n`));
 	await page.goto('/');
 	await readLabel(page, 'label-de.png', '52');
 	expect(requests.filter(isPaddle)).toEqual([]);

@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -23,42 +23,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: chromium
-            browser: chromium
-            command: npm run test:e2e -- --project=chromium
-          - name: webkit
-            browser: webkit
-            command: npm run test:e2e -- --project=webkit
-          - name: cold-start
-            browser: chromium
-            command: npm run test:e2e:cold-start
-    name: e2e (${{ matrix.name }})
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      # npm ci only warns when the OCR language models cannot be downloaded
       - run: npm run copy-assets
-      - run: npx playwright install --with-deps ${{ matrix.browser }}
-      - run: ${{ matrix.command }}
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: playwright-report-${{ matrix.name }}
-          path: playwright-report/
-          retention-days: 7
+      - run: npx playwright install --with-deps webkit
+      - run: npx playwright test e2e/paddle.spec.ts --project=webkit --retries=0

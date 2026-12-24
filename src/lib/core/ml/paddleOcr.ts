@@ -284,6 +284,7 @@ async function readInScript(
       },
     });
     const rawText = printed.get(reading.rawText) ?? reading.rawText;
+    console.log('DIAG read', script, quarter, image.width, image.height, JSON.stringify(reading.parsed), JSON.stringify(rawText), JSON.stringify(reading.rawText));
     // The Cyrillic model also reads Latin text, but there it gets one value in six wrong
     const isForeign = script === 'cyrillic' && !hasCyrillic(rawText);
     const isCertified = reading.parsed.khSupport === 'table' && !isForeign;
@@ -374,11 +375,12 @@ export async function runPaddleOcr(
   const elapsed = (): number => performance.now() - startedAt - client.downloadMs;
   try {
     const { overview, scripts } = await surveyLabel(client, file);
+    console.log('DIAG survey', overview.length, JSON.stringify(scripts));
     const [first = 'latin', second] = scripts;
     let result = await readInScript(client, file, first, overview);
     if (second && result.reading.parsed.khPer100g === undefined) {
       // Offline, the other model may be missing: that must not cost the first reading
-      const other = await readInScript(client, file, second, overview).catch(() => null);
+      const other = await readInScript(client, file, second, overview).catch((err) => { console.log('DIAG second failed', String(err)); return null; });
       const { table } = result.reading;
       // Without a value, the place of the table still helps to tap the number
       if (other && (other.reading.parsed.khPer100g !== undefined || (!table && other.reading.table))) {
