@@ -37,6 +37,7 @@ describe('translateTableText', () => {
     ['Углевoды', 'kohlenhydrate'],
     ['Углеволы', 'kohlenhydrate'],
     ['жиры', 'fett'],
+    ['*иры', '*fett'],
     ['Білки', 'protein'],
     ['36,6г', '36,6g'],
     ['36,6гр.', '36,6g'],
