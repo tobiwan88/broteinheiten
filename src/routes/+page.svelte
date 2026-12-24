@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { decimal, t } from '#lib/state/i18n.ts';
+	import { t } from '#lib/state/i18n.ts';
 	import { getDefaultPortion } from '#lib/core/be/calculator.ts';
+	import { isEstimatedEntry } from '#lib/core/meal/entry.ts';
 	import { isCustomFoodId } from '#lib/state/customFoods.svelte.ts';
 	import { favoritesStore } from '#lib/state/favorites.svelte.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
-	import { entryName } from '#lib/state/mealFormat.ts';
+	import { entryName, formatUnits } from '#lib/state/mealFormat.ts';
 	import { sessionStore } from '#lib/state/session.svelte.ts';
-	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { FoodItem, MealEntry } from '#lib/types/index.ts';
 	import BrowseSheet, { type BrowseTab } from '#lib/ui/BrowseSheet.svelte';
 	import CameraView from '#lib/ui/CameraView.svelte';
@@ -69,7 +69,7 @@
 		sessionStore.pickFood(food, source, { confidence });
 	}
 
-	function handlePickFromSearch(food: FoodItem, variantId?: string) {
+	function handlePickFromSearch(food: FoodItem, variantId?: string | null) {
 		browseOpen = false;
 		sessionStore.pickFood(food, 'manual', { variantId, fromSearch: true });
 	}
@@ -111,16 +111,12 @@
 		});
 	}
 
-	function handleConfirmMealEntry(entry: MealEntry) {
-		if (!mealStore.add(entry)) {
-			showToast(t('Speichern nicht möglich.'));
-			return;
-		}
+	function handleConfirmMealEntry(entry: MealEntry): boolean {
+		if (!mealStore.add(entry)) return false;
 		recordFavorite();
-		const unitMode = settingsStore.unitMode;
-		const val = unitMode === 'BE' ? entry.be : entry.ke;
 		sessionStore.reset();
-		showToast(`${entryName(entry)} (+${decimal(val)} ${unitMode}) ${t('hinzugefügt')}`);
+		showToast(`${entryName(entry)} (${formatUnits(entry.carbsGrams, isEstimatedEntry(entry))}) ${t('hinzugefügt')}`);
+		return true;
 	}
 
 	$effect(() => {
@@ -135,6 +131,7 @@
 		dimmed={hasActiveSheet}
 		frozenImageUrl={sessionStore.imageUrl}
 		labelWanted={sessionStore.captureMode === 'label'}
+		hideSuggestions={toastMessage !== null}
 		onAnalyzeFile={handleAnalyzeFile}
 		onPickFood={handlePickFood}
 		onLiveBarcode={handleLiveBarcode}
@@ -199,13 +196,13 @@
 	/>
 	<ObservabilitySheet open={labOpen} onClose={() => (labOpen = false)} />
 
-	{#if !hasActiveSheet}
-		<MealPill onOpen={() => (mealOpen = true)} />
-	{/if}
-
-	{#if toastMessage}
-		<div class="optic-toast" role="status" aria-live="polite">{toastMessage}</div>
-	{/if}
+	<!-- One column, so the message covers neither the pill nor the buttons of the camera -->
+	<div class="camera-status">
+		{#if !hasActiveSheet}<MealPill onOpen={() => (mealOpen = true)} />{/if}
+		<div role="status">
+			{#if toastMessage && !hasActiveSheet}<p class="optic-toast">{toastMessage}</p>{/if}
+		</div>
+	</div>
 </main>
 
 <style>
@@ -217,25 +214,32 @@
 		background: #111314;
 	}
 
-	.optic-toast {
+	.camera-status {
 		position: fixed;
-		top: max(16px, env(safe-area-inset-top));
-		left: 50%;
-		transform: translateX(-50%);
-		z-index: 90;
+		inset: calc(74px + env(safe-area-inset-top, 0px)) 14px auto;
+		z-index: 30;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		pointer-events: none;
+	}
+
+	.camera-status > :global(button) {
+		pointer-events: auto;
+	}
+
+	.optic-toast {
 		padding: 10px 18px;
-		border-radius: var(--radius-pill);
+		border-radius: 22px;
 		background: rgba(24, 24, 24, 0.96);
 		color: #ffffff;
-		font-size: 13px;
+		font-size: 0.82rem;
 		font-weight: 600;
 		backdrop-filter: var(--glass-blur);
 		-webkit-backdrop-filter: var(--glass-blur);
 		border: 1px solid var(--glass-border);
-		width: max-content;
-		max-width: calc(100% - 24px);
 		overflow-wrap: anywhere;
 		text-align: center;
-		pointer-events: none;
 	}
 </style>

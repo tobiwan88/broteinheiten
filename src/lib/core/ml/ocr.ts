@@ -1,9 +1,11 @@
-import { createWorker, OEM, type Worker as TesseractWorker } from 'tesseract.js';
+import { createWorker, OEM, PSM, type Page, type Worker as TesseractWorker } from 'tesseract.js';
 import type { BlsEntry, FoodItem, OcrNutritionResult } from '../../types/index.ts';
 import { loadBlsCatalog } from '../catalog/bls.ts';
-import { preprocessForOcr } from './ocrImage.ts';
-import { readNutritionLabel, type LabelReading } from './labelReading.ts';
+import { openLabelImage, renderPage } from './ocrImage.ts';
+import { readNutritionLabel, type LabelReading, type PageOptions } from './labelReading.ts';
 import { matchFoodsInOcrText } from './ocrTextMatcher.ts';
+import { readTableCrop, type RecognizeMode } from './tableCrop.ts';
+import type { OcrWord } from './tableLayout.ts';
 
 // Self-hosted Tesseract runtime + fast German/English/Russian language models (100% offline, no CDN)
 const TESSERACT_WORKER_PATH = '/tesseract/worker.min.js';
@@ -38,7 +40,8 @@ async function terminateOcrWorkerInternal(): Promise<void> {
 }
 
 async function getOcrWorker(includeRussian = false): Promise<TesseractWorker> {
-  const langs = includeRussian ? ['deu', 'eng', 'rus'] : ['deu', 'eng'];
+  // German alone reads other Latin labels as well and takes half the time of German plus English
+  const langs = includeRussian ? ['deu', 'eng', 'rus'] : ['deu'];
   const langKey = langs.join('+');
 
   if (ocrWorkerPromise && ocrWorkerLangKey !== langKey) {
@@ -67,13 +70,60 @@ async function getOcrWorker(includeRussian = false): Promise<TesseractWorker> {
   return ocrWorkerPromise;
 }
 
+const MODES: Record<
+  RecognizeMode | PageOptions['layout'],
+  { segmentation: PSM; characters: string }
+> = {
+  page: { segmentation: PSM.AUTO, characters: '' },
+  sparse: { segmentation: PSM.SPARSE_TEXT, characters: '' },
+  text: { segmentation: PSM.SINGLE_BLOCK, characters: '' },
+  digits: { segmentation: PSM.SINGLE_BLOCK, characters: '0123456789,.' },
+};
+
+function wordsOf({ blocks }: Page): OcrWord[] {
+  const lines = (blocks ?? []).flatMap(({ paragraphs }) =>
+    paragraphs.flatMap(({ lines }) => lines)
+  );
+  return lines.flatMap(({ words }, line) =>
+    words.map(({ text, bbox: { x0, y0, x1, y1 } }) => ({ text, x0, y0, x1, y1, line }))
+  );
+}
+
 async function readLabel(file: Blob, includeRussian: boolean): Promise<LabelReading> {
-  const worker = await getOcrWorker(includeRussian);
-  return readNutritionLabel(async (options) => {
-    const { blob, width, height } = await preprocessForOcr(file, options);
-    const { data } = await worker.recognize(blob);
-    return { rawText: data.text ?? '', confidence: data.confidence, width, height };
-  });
+  const image = await openLabelImage(file);
+  try {
+    const worker = await getOcrWorker(includeRussian);
+    const recognize = async (blob: Blob, mode: keyof typeof MODES): Promise<Page> => {
+      const { segmentation, characters } = MODES[mode];
+      await worker.setParameters({
+        tessedit_pageseg_mode: segmentation,
+        tessedit_char_whitelist: characters,
+      });
+      return (await worker.recognize(blob, {}, { text: true, blocks: true })).data;
+    };
+    return await readNutritionLabel({
+      width: image.width,
+      height: image.height,
+      readPage: async ({ layout, ...options }) => {
+        const { blob, scale } = await renderPage(image, options);
+        const page = await recognize(blob, layout);
+        const words = wordsOf(page).map((word) => ({
+          ...word,
+          x0: word.x0 / scale,
+          y0: word.y0 / scale,
+          x1: word.x1 / scale,
+          y1: word.y1 / scale,
+        }));
+        return { rawText: page.text, confidence: page.confidence, words };
+      },
+      readTable: (region, words, textHeight) =>
+        readTableCrop(image, region, words, textHeight, async (blob, mode) =>
+          wordsOf(await recognize(blob, mode))
+        ),
+    });
+  } finally {
+    image.dispose();
+  }
 }
 
 function isMostlyLatin(text: string): boolean {

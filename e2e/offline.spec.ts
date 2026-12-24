@@ -298,7 +298,7 @@ test('1. Offline Food-Vision nach Warmup: Banane, Brezel, Praline (+ Kaki, Zitro
 
 	// Bestätigen aus dem letzten ResultSheet → Mahlzeit-Pill erscheint offline
 	const lastBeText = (await page.locator('.hero-be-value').textContent())?.trim() ?? '';
-	await page.getByRole('button', { name: new RegExp(`Bestätigen · ${lastBeText} BE`) }).click();
+	await page.getByRole('button', { name: new RegExp(`Bestätigen · ~${lastBeText} BE`) }).click();
 	await expect(page.locator('.camera-meal-pill')).toContainText(
 		`Mahlzeit · ~${lastBeText} BE (1 Teil)`
 	);
@@ -466,7 +466,7 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 
 	await page.getByRole('radio', { name: /Normal/ }).click();
 	await expect(page.locator('.hero-be-value')).toHaveText('2,9');
-	await page.getByRole('button', { name: /Bestätigen · 2,9 BE/ }).click();
+	await page.getByRole('button', { name: /Bestätigen · ~2,9 BE/ }).click();
 	await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · ~2,9 BE \(1 Teil\)/);
 
 	// 4. Tippfehler-Suche offline: "Kacki" -> "Kaki / Sharon", "Pumpernikel" -> "Pumpernickel"
@@ -491,7 +491,7 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 	// Deterministische BE-Berechnung für BLS-Eintrag (50 g × 31,1 g/100 g = 15,55 g → 1,3 BE)
 	await expect(page.locator('.hero-be-value')).toHaveText('1,3');
 	await expect(page.locator('.hero-be-sub')).toContainText('15,6 g Kohlenhydrate');
-	await page.getByRole('button', { name: /Bestätigen · 1,3 BE/ }).click();
+	await page.getByRole('button', { name: /Bestätigen · ~1,3 BE/ }).click();
 
 	// 5. Mahlzeit-Sammelkorb offline prüfen (34,98 + 15,55 = 50,53 g KH → 4,2 BE)
 	const mealPill = page.locator('.camera-meal-pill');

@@ -41,7 +41,7 @@ export function parsePortionInput(raw: string, locale?: AmountLocale): number | 
 export function customFoodToFoodItem(entry: CustomFoodEntry): FoodItem {
 	const mittel = entry.portionGrams;
 	const klein = Math.max(1, Math.round(mittel * 0.5));
-	const gross = Math.max(Math.ceil(mittel) + 1, Math.round(mittel * 1.5));
+	const gross = Math.min(MAX_AMOUNT, Math.max(Math.ceil(mittel) + 1, Math.round(mittel * 1.5)));
 	return {
 		id: entry.id,
 		nameDe: entry.name,
@@ -52,7 +52,7 @@ export function customFoodToFoodItem(entry: CustomFoodEntry): FoodItem {
 		portions: [
 			{ label: 'Klein', grams: klein },
 			{ label: 'Mittel', grams: mittel },
-			{ label: 'Groß', grams: gross },
+			...(gross > mittel ? [{ label: 'Groß', grams: gross }] : []),
 		],
 		visionEnabled: false,
 		isLiquid: entry.unit === 'ml',

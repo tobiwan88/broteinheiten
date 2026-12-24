@@ -71,7 +71,7 @@ const RULES = [
   [/^F96/, null, 'suessigkeiten', 'spoon'],
   [/^F97/, null, 'obst', 'small'],
   [/^F8/, null, 'obst', 'snack'],
-  [/^F/, /getrocknet(?!, gekocht)/, 'obst', 'snack'],
+  [/^F/, /getrocknet(?!, gekocht)|^dattel/, 'obst', 'snack'],
   [/^F/, null, 'obst', 'fruit'],
   // Gemüse, Pilze
   [/^[GK]/, /suppe instantpulver/, 'auswaerts', 'spoon'],

@@ -15,6 +15,13 @@ export const resultMessages: Record<string, readonly [string, string]> = {
 	'Portion vom Etikett. Bitte Menge prüfen.': ['Serving from the label. Please check the amount.', 'Порция с этикетки. Проверьте количество.'],
 	'Portion aus Open Food Facts. Bitte Menge prüfen.': ['Serving from Open Food Facts. Please check the amount.', 'Порция из Open Food Facts. Проверьте количество.'],
 	'Bitte Menge wählen.': ['Please choose an amount.', 'Выберите количество.'],
+	'Bitte Sorte wählen.': ['Please choose a kind.', 'Выберите вид.'],
+	'Sorte wählen': ['Choose a kind', 'Выбрать вид'],
+	'Kein genauer Treffer. Ähnliche Namen:': ['No exact match. Similar names:', 'Точных совпадений нет. Похожие названия:'],
+	'Ungewöhnlich große Menge': ['Unusually large amount', 'Необычно большое количество'],
+	'Stimmt das?': ['Is that right?', 'Верно?'],
+	'Ja, stimmt': ['Yes, that’s right', 'Да, верно'],
+	'Menge ändern': ['Change amount', 'Изменить'],
 	'eigene Angabe': ['your own value', 'ваше значение'],
 	'Nährwerte widersprüchlich': ['Contradictory nutrition facts', 'Противоречивые данные'],
 	'Die Kohlenhydrate in Open Food Facts passen nicht zu den übrigen Angaben und werden deshalb nicht verwendet. Bitte die Nährwerttabelle auf der Packung nutzen.': [

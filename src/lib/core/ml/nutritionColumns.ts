@@ -52,6 +52,9 @@ const PER_SERVING_REGEX = new RegExp(
   `(?:${PER_WORD}|/)\\s*(?:1\\s*|eine[rn]?\\s+|одну\\s+)?(?:${SERVING_WORD}(?!\\s*size)|${PIECE_WORD}(?!\\p{L}))`,
   'iu'
 );
+/** "je Tasse", "pro 1/2 Pizza": großgeschriebenes Wort hinter dem Bezugswort, auch ohne bekannte Größe. */
+const PER_NOUN_REGEX =
+  /(?<!\p{L})(?:[Jj]e|JE|[Pp]ro|PRO|[Pp]er|PER)\s+(?:(?:\d{1,2}(?:\s*\/\s*\d{1,2})?|[½¼¾⅓⅔]|(?:ein|halbe?)[ers]*)\s+)?(?!Nähr|Durchs|Gramm|Tag(?!\p{L}))\p{Lu}\p{L}{2,}/u;
 const SERVING_WORD_REGEX = new RegExp(SERVING_WORD, 'iu');
 const SERVING_NAME_REGEX = new RegExp(
   `porti[o0]n(?:en|sgr[öo](?:ß|ss)e)?|serving|порци\\p{L}|(?:(?<!\\d)1|${PER_WORD})\\s*${PIECE_WORD}`,
@@ -68,6 +71,9 @@ const AMOUNT_REGEX = new RegExp(
   `([0-9OoIl]+(?:[.,][0-9OoIl]+)?)\\s*(?:(${VOLUME_UNIT})|${MASS_UNIT})(?![\\p{L}\\d])`,
   'giu'
 );
+
+const HUNDRED_REGEX = new RegExp(HUNDRED, 'u');
+const SIZED_LEAD_REGEX = new RegExp(`${PER_WORD}|(?<![\\d.,/])1(?=\\s*\\p{L})`, 'giu');
 
 const PER_100_UNIT_REGEX = new RegExp(
   `(${HUNDRED_ML})|${HUNDRED}\\s*(?:${MASS_UNIT}|9)(?![\\p{L}\\d])`,
@@ -97,6 +103,30 @@ function findAmounts(text: string): Amount[] {
     });
   }
   return amounts;
+}
+
+interface SizedServing extends Amount {
+  /** Beginn der ganzen Angabe; `end` schließt die Klammer ein */
+  start: number;
+  /** "1 Riegel = 25 g" erklärt nur die Größe, "je Riegel (25 g)" ist eine Spalte */
+  hasPerWord: boolean;
+}
+
+/** "je 1/2 Pizza (175 g)", "pro Beutel (40 g)", "1 Tasse = 200 ml": jede Einheit mit genannter Größe. */
+function findSizedServing(line: string): SizedServing | undefined {
+  for (const { index: start, 0: lead } of line.matchAll(SIZED_LEAD_REGEX)) {
+    const from = start + lead.length;
+    for (const size of findAmounts(line)) {
+      if (size.index < from) continue;
+      const gap = line.slice(from, size.index);
+      if (gap.length > 40 || /[|;%]/.test(gap) || HUNDRED_REGEX.test(gap)) break;
+      if (!/\p{L}{2}/u.test(gap) || !/[(=[]\s*(?:(?:ca|entspricht)\.?\s*)?$/iu.test(gap)) continue;
+      if (size.amount === 100 || NUTRIENT_LABEL_REGEX.test(gap)) break;
+      const close = /^\s*[)\]]/.exec(line.slice(size.end))?.[0].length ?? 0;
+      return { ...size, start, end: size.end + close, hasPerWord: lead !== '1' };
+    }
+  }
+  return undefined;
 }
 
 /** Teil einer Zeile vor dem ersten Nährstoffnamen, also ohne Messwerte. */
@@ -158,10 +188,20 @@ export function findServing(lines: string[]): Serving | undefined {
     if (before) return pick(before);
   }
   for (const line of lines) {
-    const column = findSizeColumn(line);
+    const column = findSizedServing(line) ?? findSizeColumn(line);
     if (column) return pick(column);
   }
   return undefined;
+}
+
+function findPerServing(line: string): number {
+  const sized = findSizedServing(line);
+  const found = [
+    line.search(PER_SERVING_REGEX),
+    sized && (sized.hasPerWord || findPer100(line) >= 0) ? sized.start : -1,
+    headerPart(line).search(PER_NOUN_REGEX),
+  ].filter((at) => at >= 0);
+  return found.length > 0 ? Math.min(...found) : -1;
 }
 
 /** Bestimmt aus den Kopfzeilen, worauf sich die Werte der Zeile `row` beziehen. */
@@ -175,7 +215,7 @@ export function readColumns(lines: string[], row: number): Columns {
     const line = lines[i] ?? '';
     const hundredAt = findPer100(line);
     const sizeAt = findSizeColumn(line)?.index ?? -1;
-    const perServingAt = line.search(PER_SERVING_REGEX);
+    const perServingAt = findPerServing(line);
     const wordAt = SIZE_DECLARATION_REGEX.test(line)
       ? -1
       : headerPart(line).search(SERVING_WORD_REGEX);
@@ -201,7 +241,7 @@ export function readColumns(lines: string[], row: number): Columns {
   if (serving !== undefined) return 'serving-only';
   if (hundred !== undefined || mentionsPer100(lines)) return 'per100-only';
   if (lines.some((line) => SERVING_SIZE_REGEX.test(line))) return 'serving-only';
-  const servingBelow = lines.some((line) => PER_SERVING_REGEX.test(line) || findSizeColumn(line));
+  const servingBelow = lines.some((line) => findPerServing(line) >= 0 || findSizeColumn(line));
   return bareServing || servingBelow ? 'ambiguous' : 'per100-only';
 }
 
@@ -254,7 +294,9 @@ const INLINE_PER_SERVING_REGEX = new RegExp(
 
 /** Entfernt Bezugsangaben und Prozentwerte aus einer Wertzeile; "100 g" ohne Bezugswort bleibt ein Wert. */
 export function stripColumnHeaders(text: string): string {
-  return text
+  const serving = findSizedServing(text);
+  const values = serving ? `${text.slice(0, serving.start)} ${text.slice(serving.end)}` : text;
+  return values
     .replace(INLINE_PER_100_REGEX, ' ')
     .replace(INLINE_PER_SERVING_REGEX, ' ')
     .replace(/\d+(?:[.,]\d+)?\s*%/g, ' ');

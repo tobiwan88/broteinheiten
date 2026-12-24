@@ -67,7 +67,7 @@ test('custom food validates grams, preserves decimal input, and can be found aft
 	await expectNoOverflow(page);
 	await save.tap();
 	await expect(page.locator('.hero-be-sub')).toContainText('19,6 g Kohlenhydrate');
-	await page.getByRole('button', { name: 'Bestätigen · 1,6 BE' }).tap();
+	await page.getByRole('button', { name: 'Bestätigen · ~1,6 BE' }).tap();
 	await page.reload();
 	await page.getByRole('button', { name: 'Suche', exact: true }).tap();
 	await page.getByRole('searchbox').fill('hausbrot');
@@ -98,10 +98,10 @@ test('saved meal restores toppings and appends independently in the current unit
 	const number = page.locator('.total-number');
 	// Big number in the chosen unit; the line below names the carbs and the other unit
 	const be = await number.innerText();
-	const [, carbs, ke] = (await totals.innerText()).match(/([\d,]+) g KH\s·\s([\d,]+) KE/)!;
+	const [, carbs, ke] = (await totals.innerText()).match(/~([\d,]+) g KH\s·\s~([\d,]+) KE/)!;
 	const expectOriginalInKe = async () => {
 		await expect(number).toHaveText(ke);
-		await expect(totals).toHaveText(`${carbs} g KH · ${be} BE`);
+		await expect(totals).toHaveText(`~${carbs} g KH · ~${be} BE`);
 	};
 	await page.getByRole('button', { name: 'Mahlzeit speichern' }).tap();
 	await page.getByLabel('Name der Mahlzeit').fill('Frühstück');

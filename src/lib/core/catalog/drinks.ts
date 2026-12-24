@@ -1,7 +1,7 @@
 import type { FoodItem } from '../../types/index.ts';
 
 /**
- * 12 klassische Getränke für den schnellen 1-Tap-Zugriff (wichtige BE-Fallen beim Besuch).
+ * Klassische Getränke für den schnellen 1-Tap-Zugriff (wichtige BE-Fallen beim Besuch).
  * Bewusst mit `visionEnabled: false`, damit Gläser das MobileCLIP2-Kamera-Ranking nicht stören.
  * KH-Werte beziehen sich auf g pro 100 ml (Richtwerte nach BLS 4.0 / DGE / diabinfo.de).
  */
@@ -9,7 +9,7 @@ export const DRINKS: FoodItem[] = [
   {
     id: 'cola-limonade',
     nameDe: 'Cola / Limonade',
-    aliasesDe: ['Cola', 'Coca-Cola', 'Fanta', 'Sprite', 'Limo', 'Cola Zero', 'Spezi', 'Cola-Mix'],
+    aliasesDe: ['Cola', 'Coca-Cola', 'Fanta', 'Sprite', 'Limo', 'Cola Zero', 'Spezi', 'Cola-Mix', 'Coke', 'Pepsi', 'Mezzo Mix', '7up', 'Кока-Кола', 'Пепси'],
     pack: 'de-core',
     category: 'getraenke',
     khPer100g: 10.6,
@@ -312,7 +312,7 @@ export const DRINKS: FoodItem[] = [
   {
     id: 'wein-weinschorle',
     nameDe: 'Wein / Weinschorle',
-    aliasesDe: ['Rotwein', 'Weißwein', 'Rosé', 'Weinschorle', 'Sekt', 'Prosecco', 'Schorle'],
+    aliasesDe: ['Rotwein', 'Weißwein', 'Rosé', 'Weinschorle', 'Schorle'],
     pack: 'de-core',
     category: 'getraenke',
     khPer100g: 0.3,
@@ -371,6 +371,29 @@ export const DRINKS: FoodItem[] = [
       { id: 'frucht', label: 'Frucht-Smoothie', khPer100g: 12.0, sugarPer100g: 11.0, note: 'wirkt fast so schnell wie Saft' },
       { id: 'gruen', label: 'Grüner Smoothie', khPer100g: 8.0, sugarPer100g: 6.8, note: 'höherer Gemüseanteil' },
       { id: 'banane-mango', label: 'Mit Banane / Mango', khPer100g: 14.0, sugarPer100g: 12.5, note: 'besonders zuckerreich' },
+    ],
+  },
+  {
+    // Herstellerangabe Red Bull (Open Food Facts 90162565): 11 g je 100 ml
+    id: 'energydrink',
+    nameDe: 'Energydrink',
+    aliasesDe: ['Red Bull', 'Monster Energy'],
+    pack: 'de-core',
+    category: 'getraenke',
+    khPer100g: 11.0,
+    sugarPer100g: 11.0,
+    visionEnabled: false,
+    isLiquid: true,
+    promptsEn: [],
+    variantPromptDe: 'Normal mit Zucker oder Zero / Light?',
+    portions: [
+      { label: 'Klein', grams: 200, description: '1 kleines Glas (200 ml)' },
+      { label: 'Mittel', grams: 250, description: '1 kleine Dose (250 ml)' },
+      { label: 'Groß', grams: 500, description: '1 große Dose (500 ml)' },
+    ],
+    variants: [
+      { id: 'normal', label: 'Normal (mit Zucker)', khPer100g: 11.0, sugarPer100g: 11.0, note: 'schnell wirksame KH' },
+      { id: 'zero', label: 'Zero / Light', khPer100g: 0.0, sugarPer100g: 0.0, note: '0 BE / zuckerfrei' },
     ],
   },
 ];

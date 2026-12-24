@@ -161,7 +161,7 @@ describe('official BLS 4.0 catalog', () => {
 		['F921900', 'Apfelkompott/Apfelmus, gezuckert, Konserve', 150],
 		['F840100', 'Rosine/Sultanine (Weinbeere getrocknet)', 30],
 		['F504400', 'Dattel getrocknet', 30],
-		['F504100', 'Dattel roh', 150],
+		['F504100', 'Dattel roh', 30],
 		['S120000', 'Honig', 20],
 		['S111000', 'Zucker weiß (Raffinadezucker/Weißzucker)', 20],
 		['B780500', 'Pumpernickel', 50],

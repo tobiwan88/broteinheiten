@@ -1,5 +1,14 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchModelWithCache } from '../ml/cache.ts';
+
+const modelOf = (content: Uint8Array) => ({
+  key: 'model.onnx',
+  url: 'https://example.test/model',
+  bytes: content.byteLength,
+  sha256: createHash('sha256').update(content).digest('hex'),
+});
+const TEN_ONES = modelOf(new Uint8Array(10).fill(1));
 
 /** Sends `chunks` single bytes, one every `intervalMs`. */
 function stubDownload(intervalMs: number, chunks: number) {
@@ -37,7 +46,7 @@ afterEach(() => {
 describe('model download timeout', () => {
   it('lets a slow but steady download run past two minutes', async () => {
     stubDownload(20_000, 10);
-    const result = fetchModelWithCache('model.onnx', 'https://example.test/model');
+    const result = fetchModelWithCache(TEN_ONES);
     await vi.advanceTimersByTimeAsync(210_000);
     expect((await result).buffer.byteLength).toBe(10);
   });
@@ -45,9 +54,21 @@ describe('model download timeout', () => {
   it('aborts when no data arrives', async () => {
     stubDownload(60_000, 1);
     const result = expect(
-      fetchModelWithCache('model.onnx', 'https://example.test/model')
+      fetchModelWithCache(TEN_ONES)
     ).rejects.toThrow('Zeitüberschreitung');
     await vi.advanceTimersByTimeAsync(31_000);
     await result;
+  });
+});
+
+describe('model integrity', () => {
+  it.each([
+    ['a truncated file', [1, 2]],
+    ['other content of the same size', [1, 2, 4]],
+  ])('rejects %s', async (_name, bytes) => {
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)));
+    await expect(fetchModelWithCache(modelOf(new Uint8Array([1, 2, 3])))).rejects.toThrow(
+      'beschädigt'
+    );
   });
 });

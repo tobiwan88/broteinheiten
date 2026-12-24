@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { parseAmount } from '#lib/core/be/amount.ts';
+	import { isUnusuallyLarge } from '#lib/core/be/plausibility.ts';
 	import { MAX_DIRECT_CARBS } from '#lib/core/meal/entry.ts';
 	import { t } from '#lib/state/i18n.ts';
 	import { MAX_ENTRY_NAME_LENGTH, mealStore } from '#lib/state/meal.svelte.ts';
-	import { formatUnits } from '#lib/state/mealFormat.ts';
+	import { formatAmount, formatUnits } from '#lib/state/mealFormat.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import SheetForm from './SheetForm.svelte';
 	import TextField from './TextField.svelte';
@@ -27,6 +28,9 @@
 	data-testid="carbs-form"
 	aria-label={t('KH direkt eingeben')}
 	preview={grams === null ? null : formatUnits(grams)}
+	unusual={grams !== null && isUnusuallyLarge({ amount: grams, carbsGrams: grams })
+		? `${formatAmount(grams)} ${t('g')} ${t('KH')} · ${formatUnits(grams)}`
+		: null}
 	error={invalid ? t('Bitte eine gültige Menge eingeben.') : null}
 	submitLabel={t('Hinzufügen')}
 	onSubmit={add}

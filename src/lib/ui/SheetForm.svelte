@@ -2,11 +2,14 @@
 	import { tick, type Snippet } from 'svelte';
 	import type { HTMLFormAttributes } from 'svelte/elements';
 	import { t } from '#lib/state/i18n.ts';
+	import AmountCheck from './AmountCheck.svelte';
 
 	interface Props extends Omit<HTMLFormAttributes, 'onsubmit'> {
 		children: Snippet;
 		preview?: string | null;
 		error?: string | null;
+		/** An unusually large amount, which is asked about before it is submitted */
+		unusual?: string | null;
 		submitLabel?: string;
 		onSubmit: () => void;
 		onCancel: () => void;
@@ -16,6 +19,7 @@
 		children,
 		preview,
 		error,
+		unusual = null,
 		submitLabel = t('Speichern'),
 		onSubmit,
 		onCancel,
@@ -23,9 +27,23 @@
 	}: Props = $props();
 
 	let formEl = $state<HTMLFormElement | null>(null);
+	/** Every other amount needs a new answer */
+	let checking = $derived.by(() => {
+		void unusual;
+		return false;
+	});
 
 	async function handleSubmit(event: SubmitEvent) {
 		event.preventDefault();
+		if (unusual && !checking) {
+			checking = true;
+			return;
+		}
+		if (checking) return;
+		await submit();
+	}
+
+	async function submit() {
 		onSubmit();
 		await tick();
 		formEl?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
@@ -51,10 +69,21 @@
 	{#if error}
 		<p class="error" role="alert">{error}</p>
 	{/if}
-	<div class="actions">
-		<button type="button" class="cancel" onclick={onCancel}>{t('Abbrechen')}</button>
-		<button type="submit" class="submit">{submitLabel}</button>
-	</div>
+	{#if checking && unusual}
+		<AmountCheck
+			amount={unusual}
+			onChange={() => {
+				checking = false;
+				formEl?.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.focus();
+			}}
+			onKeep={submit}
+		/>
+	{:else}
+		<div class="actions">
+			<button type="button" class="cancel" onclick={onCancel}>{t('Abbrechen')}</button>
+			<button type="submit" class="submit">{submitLabel}</button>
+		</div>
+	{/if}
 </form>
 
 <style>

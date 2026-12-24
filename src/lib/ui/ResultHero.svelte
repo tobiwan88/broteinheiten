@@ -12,11 +12,25 @@
 		toppingCarbsGrams: number;
 		amountLabel: string;
 		origin: AmountOrigin;
+		/** Based on a portion size instead of a measured amount */
+		estimated: boolean;
+		/** The value depends on a variant the user has to choose first */
+		needsVariant: boolean;
 		/** Shown once the amount needs no check any more */
 		variantNote?: string;
 	}
 
-	let { units, unitMode, carbsGrams, toppingCarbsGrams, amountLabel, origin, variantNote }: Props = $props();
+	let {
+		units,
+		unitMode,
+		carbsGrams,
+		toppingCarbsGrams,
+		amountLabel,
+		origin,
+		estimated,
+		needsVariant,
+		variantNote,
+	}: Props = $props();
 
 	const ORIGIN_NOTES: Record<Exclude<AmountOrigin, 'user'>, string> = {
 		standard: 'Standardportion. Bitte Menge prüfen.',
@@ -27,8 +41,9 @@
 		none: 'Bitte Menge wählen.',
 	};
 
-	let estimated = $derived(units !== null && origin !== 'user');
-	let hint = $derived(origin === 'user' ? variantNote : ORIGIN_NOTES[origin]);
+	let hint = $derived(
+		needsVariant ? 'Bitte Sorte wählen.' : origin === 'user' ? variantNote : ORIGIN_NOTES[origin]
+	);
 </script>
 
 <div class="hero">
@@ -41,7 +56,7 @@
 	</p>
 	{#if units !== null}
 		<p class="hero-be-sub tabular">
-			{decimal(round1(carbsGrams))} {t('g')} {t('Kohlenhydrate')} · {amountLabel}
+			{estimated ? '~' : ''}{decimal(round1(carbsGrams))} {t('g')} {t('Kohlenhydrate')} · {amountLabel}
 			{#if toppingCarbsGrams > 0}({t('inkl.')} +{toppingCarbsGrams} {t('g')} {t('KH')}){/if}
 		</p>
 	{/if}

@@ -3,12 +3,13 @@
 // p.images.{nutrition,ingredients}_de.rev in /api/v2/search (one batch request per
 // 100 products — no per-product /api/v2/product/ calls, so no 429 rate limits).
 // Usage: node scripts/bench/fetch-off-labels.mjs [--scale=10] [--solid=N --drink=N --ingredients=N]
-//        [--limit=N] [--force]   (defaults: 14 solid / 5 drink / 5 ingredients = 24;
-//        --scale=10 => 140 / 40 / 20 = 200)
+//        [--limit=N] [--force] [--set=holdout]   (defaults: 14 solid / 5 drink / 5 ingredients = 24;
+//        --scale=10 => 140 / 40 / 20 = 200). --set=NAME writes to .cache/off-bench-NAME/ and leaves out
+//        every product of the other sets, for labels the parser was not tuned on.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-const UA = 'Broteinheiten-OCR-Benchmark/0.2 (+https://github.com/tobiwan88/broteinheiten)';
+const UA = process.env.OFF_USER_AGENT ?? 'Broteinheiten-OCR-Benchmark/0.2 (+https://github.com/tobiwan88/broteinheiten)';
 const SEARCH_URL = 'https://de.openfoodfacts.org/api/v2/search';
 const TIMEOUT_MS = 15_000;
 const MIN_BYTES = 15 * 1024;
@@ -16,8 +17,10 @@ const PAGE_SIZE = 100, MAX_PAGES = 30;
 const DOWNLOAD_CONCURRENCY = 6;
 const FIELDS = 'code,product_name,product_name_de,brands,nutriments,nutrition_data_per,images,categories_tags,countries_tags';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const IMG_DIR = path.join(rootDir, '.cache/off-bench/images');
-const MANIFEST_PATH = path.join(rootDir, '.cache/off-bench/manifest.json');
+const setName = process.argv.find((arg) => /^--set=[a-z0-9-]+$/.test(arg))?.slice('--set='.length);
+const BENCH_DIR = setName ? `.cache/off-bench-${setName}` : '.cache/off-bench';
+const IMG_DIR = path.join(rootDir, BENCH_DIR, 'images');
+const MANIFEST_PATH = path.join(rootDir, BENCH_DIR, 'manifest.json');
 
 const opts = (() => {
   const o = { force: false, scale: null, limit: null, solid: null, drink: null, ingredients: null };
@@ -38,7 +41,7 @@ const opts = (() => {
     else if (arg.startsWith('--ingredients=')) o.ingredients = positive(arg, '--ingredients');
     else if (arg.startsWith('--limit=')) o.limit = positive(arg, '--limit');
     else if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node scripts/bench/fetch-off-labels.mjs [--scale=10] [--solid=N --drink=N --ingredients=N] [--limit=N] [--force]');
+      console.log('Usage: node scripts/bench/fetch-off-labels.mjs [--scale=10] [--solid=N --drink=N --ingredients=N] [--limit=N] [--force] [--set=NAME]');
       console.log('Defaults: solid=14 drink=5 ingredients=5 (24). --scale=N multiplies the defaults (10 => 140/40/20 = 200).');
       process.exit(0);
     }
@@ -185,7 +188,7 @@ async function downloadBatch(def, jobs, items, seenCodes) {
         id: job.id, code: job.code, productName: name, bucket: def.bucket, type: def.type,
         isLiquid: typeof def.isLiquid === 'function' ? def.isLiquid(job.product) : def.isLiquid,
         groundTruth: { carbohydrates100g: carbs(job.product), sugars100g: num(job.product.nutriments?.sugars_100g) },
-        imageUrl: job.imageUrl, localPath: `.cache/off-bench/images/${job.id}${saved.ext}`,
+        imageUrl: job.imageUrl, localPath: `${BENCH_DIR}/images/${job.id}${saved.ext}`,
       });
       console.log(`  + ${job.id} (${fs.statSync(saved.file).size} B) ${name}`);
     }
@@ -239,7 +242,17 @@ if (!opts.force && fs.existsSync(MANIFEST_PATH)) {
   items = kept;
 }
 const seenCodes = new Set(items.map((i) => String(i.code)));
-for (const def of BUCKETS) await collectBucket(def, items, seenCodes);
+for (const dir of fs.readdirSync(path.join(rootDir, '.cache'))) {
+  const manifest = path.join(rootDir, '.cache', dir, 'manifest.json');
+  if (!/^off-bench(?:-|$)/.test(dir) || manifest === MANIFEST_PATH || !fs.existsSync(manifest)) continue;
+  for (const item of JSON.parse(fs.readFileSync(manifest, 'utf8')).items ?? []) seenCodes.add(String(item.code));
+}
+try {
+  for (const def of BUCKETS) await collectBucket(def, items, seenCodes);
+} catch (error) {
+  // Open Food Facts limits searches: keep what is there, the next run continues
+  console.error(`Stopped early: ${error.message}`);
+}
 
 fs.writeFileSync(MANIFEST_PATH, JSON.stringify({ fetchedAt, items }, null, 2) + '\n');
 for (const def of BUCKETS) {

@@ -26,8 +26,8 @@ export class SessionStore {
 	result = $state.raw<AnalysisResult | null>(null);
 	error = $state<ScanProblem | null>(null);
 	selectedSubject = $state<ConfirmationSubject | null>(null);
-	/** A variant the search already asked for ("Cola light") */
-	selectedVariantId = $state<string | undefined>();
+	/** A variant the search already asked for ("Cola light"); null if the user has to choose one */
+	selectedVariantId = $state<string | null | undefined>();
 	/** The subject was picked in the search, so cancelling leads back there */
 	fromSearch = $state(false);
 	/** Carbs per 100 g or ml as typed; kept here so it survives a trip to the result sheet */
@@ -101,7 +101,7 @@ export class SessionStore {
 			confidence,
 			variantId,
 			fromSearch = false,
-		}: { confidence?: number; variantId?: string; fromSearch?: boolean } = {}
+		}: { confidence?: number; variantId?: string | null; fromSearch?: boolean } = {}
 	): void {
 		this.fromSearch = fromSearch;
 		this.selectedVariantId = variantId;

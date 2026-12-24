@@ -73,6 +73,8 @@ describe('plausibility of Open Food Facts values', () => {
     ['no energy left beside the fat', { carbohydrates_100g: 42, fat_100g: 71.4, 'energy-kcal_100g': 725 }],
     ['more than 100 g', { carbohydrates_100g: 530 }],
     ['negative', { carbohydrates_100g: -1 }],
+    ['a lost digit (49 as 4.9)', { carbohydrates_100g: 4.9, fat_100g: 1, proteins_100g: 8, 'energy-kcal_100g': 250 }],
+    ['a lost digit in a drink', { carbohydrates_100g: 1.06, fat_100g: 0, proteins_100g: 0, 'energy-kcal_100g': 42 }],
   ])('hides the value: %s', (_name, nutriments) => {
     expect(normalize({ serving_size: '30 g', nutriments })).toMatchObject({
       source: 'openfoodfacts',
@@ -87,13 +89,25 @@ describe('plausibility of Open Food Facts values', () => {
     ['chocolate', 57.5, { sugars_100g: 56.3, fat_100g: 30.9, 'energy-kcal_100g': 539 }],
     ['pure sugar', 100, { sugars_100g: 100, fat_100g: 0, 'energy-kcal_100g': 400 }],
     ['sugar-free sweets', 97, { sugars_100g: 0, polyols_100g: 97, 'energy-kcal_100g': 235 }],
-    ['wine', 1, { sugars_100g: 1, fat_100g: 0, proteins_100g: 0, 'energy-kcal_100g': 82 }],
+    ['wine', 1, { sugars_100g: 1, fat_100g: 0, proteins_100g: 0, alcohol_100g: 12.5, 'energy-kcal_100g': 82 }],
+    ['cocoa', 9, { fat_100g: 11, fiber_100g: 33, proteins_100g: 20, 'energy-kcal_100g': 320 }],
+    ['polyols stated beside the carbs', 2, { polyols_100g: 60, fat_100g: 0, proteins_100g: 0, 'energy-kcal_100g': 152 }],
+    ['vinegar', 0.6, { fat_100g: 0, proteins_100g: 0, 'energy-kcal_100g': 20 }],
+    ['protein not stated', 5, { fat_100g: 1, 'energy-kcal_100g': 250 }],
     ['nothing to compare with', 20, {}],
   ])('keeps the value: %s', (_name, carbs, nutriments) => {
     const result = normalize({ nutriments: { carbohydrates_100g: carbs, ...nutriments } });
     expect(result.khPer100g).toBe(carbs);
     expect(result.implausible).toBeUndefined();
   });
+});
+
+it('keeps alcoholic drinks whose alcohol is not stated', () => {
+  const nutriments = { carbohydrates_100g: 1, fat_100g: 0, proteins_100g: 0, 'energy-kcal_100g': 82 };
+  expect(normalize({ nutriments }).implausible).toBe(true);
+  expect(
+    normalize({ nutriments, categories_tags: ['en:beverages', 'en:alcoholic-beverages'] }).khPer100g
+  ).toBe(1);
 });
 
 describe('unit of Open Food Facts values', () => {
@@ -105,6 +119,11 @@ describe('unit of Open Food Facts values', () => {
     ['values stated per 100 ml', { nutrition_data_per: '100ml' }, 'ml', undefined],
     ['drink powder', { categories_tags: ['en:beverages', 'en:instant-beverages'] }, 'g', undefined],
     ['powder with a prepared serving', { quantity: '400 g', serving_size: '200 ml' }, 'g', undefined],
+    ['ice cream sold by volume', { nutrition_data_per: '100g', quantity: '1000ml', product_quantity_unit: 'ml' }, 'g', undefined],
+    ['ice cream with both serving units', { nutrition_data_per: '100g', quantity: '1300ml', serving_size: '100 ml (50 g)' }, 'g', 50],
+    ['ice cream with a serving in ml', { nutrition_data_per: '100g', quantity: '900ml', serving_size: '100ml' }, 'g', undefined],
+    ['drink with the default basis', { nutrition_data_per: '100g', quantity: '1 l', serving_size: '250 ml', categories_tags: ['en:beverages'] }, 'ml', 250],
+    ['several pieces', { nutrition_data_per: '100g', serving_size: '2 x 30 g', serving_quantity: 60 }, 'g', 60],
     ['food', { quantity: '500 g', serving_size: '30 g' }, 'g', 30],
     ['nothing stated', {}, 'g', undefined],
   ])('%s', (_name, product, unit, servingGrams) => {

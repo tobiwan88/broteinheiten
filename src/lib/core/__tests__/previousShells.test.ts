@@ -69,4 +69,11 @@ describe('shell of the previous version', () => {
     await dropUnusedShells('be-shell-v3', openPages('old-a'));
     expect(await loadOldWorker('be-shell-v3')).toBe('old worker');
   });
+
+  it('leaves the shell of an update alone that is being installed', async () => {
+    await keepShellsInUse('be-shell-v2', [{ id: 'old-a' }]);
+    stores.set('be-shell-v3', new Map([[OLD_WORKER, 'next worker']]));
+    await dropUnusedShells('be-shell-v2', openPages('new'));
+    expect([...stores.keys()]).toEqual(['be-shell-v2', 'broteinheiten-models-v1', 'be-shell-v3']);
+  });
 });

@@ -134,8 +134,7 @@ async function ensureSession(
   let lastProgressPct = -1;
   let lastProgressAt = 0;
   const { buffer, fromCache, downloadMs } = await fetchModelWithCache(
-    MODEL_SPEC.key,
-    MODEL_SPEC.url,
+    MODEL_SPEC,
     (loaded, total) => {
       if (silentProgress) return;
       const ratio = total && total > 0 ? Math.min(1, loaded / total) : undefined;
@@ -255,7 +254,7 @@ async function handleMessage(msg: VisionWorkerRequest): Promise<void> {
     try {
       if (!hasVisionModel(await getModelCacheStatus())) {
         let lastPercent = -1;
-        await fetchModelWithCache(MODEL_SPEC.key, MODEL_SPEC.url, (loaded, total) => {
+        await fetchModelWithCache(MODEL_SPEC, (loaded, total) => {
           if (!total) return;
           const percent = Math.floor(100 * loaded / total);
           if (percent === lastPercent) return;

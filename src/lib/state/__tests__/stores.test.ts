@@ -53,6 +53,16 @@ describe('CustomFoodsStore', () => {
 		expect(store.remove(created.id)).toBe(false);
 	});
 
+	it.each([
+		[300, [150, 300, 450]],
+		[1, [1, 1, 2]],
+		[4000, [2000, 4000, 5000]],
+		[5000, [2500, 5000]],
+	])('offers sizes around a portion of %d within the largest amount', (portionGrams, expected) => {
+		const food = new CustomFoodsStore().add({ ...soup, portionGrams })!;
+		expect(customFoodToFoodItem(food).portions.map(({ grams }) => grams)).toEqual(expected);
+	});
+
 	it('loads entries from before the unit existed as grams', () => {
 		const old = { id: 'custom-1', name: 'Brot', khPer100g: 45, portionGrams: 50, createdAt: 1 };
 		storage.setItem(CUSTOM_FOODS_STORAGE_KEY, JSON.stringify([old]));

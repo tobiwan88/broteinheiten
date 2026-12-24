@@ -41,9 +41,9 @@ export function formatMealUnits(entries: readonly MealEntry[]): string {
 	return formatUnits(getMealTotals(entries).carbsGrams, entries.some(isEstimatedEntry));
 }
 
-/** E.g. "50 g · 24,5 g KH"; for direct carbs the amount already is the carbs. */
+/** E.g. "50 g · 24,5 g KH", or "50 g · ~24,5 g KH" for a portion size; for direct carbs the amount already is the carbs. */
 export function formatEntryAmount(entry: MealEntry): string {
-	const carbs = `${decimal(entry.carbsGrams)} ${t('g')} ${t('KH')}`;
+	const carbs = `${isEstimatedEntry(entry) ? '~' : ''}${decimal(entry.carbsGrams)} ${t('g')} ${t('KH')}`;
 	return entry.source === 'carbs' ? carbs : `${formatAmount(entry.grams)} ${t(entry.unit ?? 'g')} · ${carbs}`;
 }
 

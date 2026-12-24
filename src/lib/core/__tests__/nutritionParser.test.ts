@@ -366,7 +366,7 @@ describe('parseNutritionText', () => {
       Kohlenhydrate: 10,69] 27g (10%)
       davon Zucker: 10,69. 279 (29%)
     `);
-    expect(bracketDecimal.khPer100g).toBe(10.7);
+    expect(bracketDecimal.khPer100g).toBe(10.6);
     expect(bracketDecimal.khPerServing).toBe(27);
 
     // Aborts on >100, leading-letter-glued, or leading-zero multi-digit integer tokens

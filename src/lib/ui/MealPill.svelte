@@ -21,13 +21,7 @@
 
 <style>
 	.camera-meal-pill {
-		position: fixed;
-		top: calc(74px + env(safe-area-inset-top, 0px));
-		left: 50%;
-		transform: translateX(-50%);
-		z-index: 30;
-		width: max-content;
-		max-width: calc(100% - 28px);
+		max-width: 100%;
 		min-height: 44px;
 		padding: 8px 16px;
 		border-radius: 22px;
@@ -42,7 +36,7 @@
 	}
 
 	.camera-meal-pill:active {
-		transform: translateX(-50%) scale(0.97);
+		transform: scale(0.97);
 	}
 
 	.camera-meal-pill:focus-visible {

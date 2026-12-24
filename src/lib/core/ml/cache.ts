@@ -10,6 +10,14 @@ export interface CacheStatus {
   totalBytes: number;
 }
 
+export interface ModelFile {
+  key: string;
+  url: string;
+  /** Exact size and SHA-256 (hex) of the file at `url` */
+  bytes: number;
+  sha256: string;
+}
+
 export interface FetchModelResult {
   buffer: ArrayBuffer;
   fromCache: boolean;
@@ -193,23 +201,35 @@ function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array<Arra
   return out;
 }
 
+/** Rejects a truncated or replaced download before it is stored or run. */
+async function verifyModel(data: Uint8Array<ArrayBuffer>, model: ModelFile): Promise<void> {
+  let intact = data.byteLength === model.bytes;
+  if (intact) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    intact = hex === model.sha256;
+  }
+  if (!intact) throw new Error(`Modell-Download beschädigt (Prüfsumme) für ${model.key}`);
+}
+
 /**
  * Lädt eine große ONNX-Modelldatei mit Streaming-Download und persistentem Cache.
  * Bevorzugt OPFS (ohne unnötige Buffer-Duplikate), mit Fallback auf Cache API.
+ * Downloads werden gegen Größe und SHA-256 geprüft, Cache-Treffer gegen die Größe.
  */
 export async function fetchModelWithCache(
-  key: string,
-  url: string,
+  model: ModelFile,
   onProgress?: (loaded: number, total?: number) => void
 ): Promise<FetchModelResult> {
+  const { key, url } = model;
   const opfsHit = await readFromOpfs(key);
-  if (opfsHit) {
+  if (opfsHit?.byteLength === model.bytes) {
     onProgress?.(opfsHit.byteLength, opfsHit.byteLength);
     return { buffer: opfsHit, fromCache: true, downloadMs: 0 };
   }
 
   const cacheHit = await readFromCacheApi(key);
-  if (cacheHit) {
+  if (cacheHit?.byteLength === model.bytes) {
     onProgress?.(cacheHit.byteLength, cacheHit.byteLength);
     return { buffer: cacheHit, fromCache: true, downloadMs: 0 };
   }
@@ -307,6 +327,7 @@ export async function fetchModelWithCache(
   }
 
   const downloadMs = Math.round(performance.now() - startedAt);
+  await verifyModel(merged, model);
 
   // Persist without duplicating buffer; OPFS first, Cache API fallback
   const savedOpfs = await writeBufferToOpfs(key, merged);

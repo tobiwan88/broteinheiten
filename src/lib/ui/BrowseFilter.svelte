@@ -25,7 +25,7 @@
 	];
 </script>
 
-<div class="tabs" role="tablist" aria-label={t('Kategorien')}>
+<div class={['tabs', query && tab === 'all' && 'tabs-idle']} role="tablist" aria-label={t('Kategorien')}>
 	{#each TABS as { id, label } (id)}
 		<button type="button" role="tab" aria-selected={tab === id} onclick={() => (tab = id)}>
 			{t(label)}
@@ -54,6 +54,13 @@
 		gap: 6px;
 		overflow-x: auto;
 		scrollbar-width: none;
+	}
+
+	/* Small phones: room for the results. A chosen category stays visible. */
+	@media (max-height: 640px) {
+		.tabs-idle {
+			display: none;
+		}
 	}
 
 	.tabs::-webkit-scrollbar {

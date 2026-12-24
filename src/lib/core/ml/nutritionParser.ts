@@ -67,7 +67,7 @@ const CARB_SYNONYM_CHAIN_REGEX = new RegExp(
 );
 const MULTI_COLUMN_TABLE_REGEX =
   /(?:porti[o0]n|serving|%\s*(?:ri|ar|nrv|vnr)|\b(?:ri|ar|nrv|vnr)\b|(?:je|pro|per)\s*st[üu]ck)/i;
-const REFERENCE_INTAKE_LINE_REGEX =
+export const REFERENCE_INTAKE_LINE_REGEX =
   /(?:referenzmenge|reference\s*intake|referentie-?inname|ingest[ao]\s+de\s+refer|apport\s+de\s+r[ée]f[ée]rence|durchschnittlichen?\s+erwachsenen|8[\s.,]?400\s*k[Jj3]|2[\s.,]?000\s*kcal)/i;
 const SUGAR_LABEL_REGEX =
   /(?:dav[o0]n\s*zucker|of\s*which\s*sugars?|в\s*т(?:[оo0]м)?\.?\s*ч(?:исле)?\.?\s*сахар(?:а|[оo0]в)?|\bzucker\b|\bsugars?\b|сахар(?:а|[оo0]в)?)/i;

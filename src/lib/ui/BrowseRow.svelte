@@ -10,11 +10,11 @@
 	interface Props {
 		food: FoodItem;
 		badge?: string;
-		/** Variant to preselect, shown instead of the food's general value */
-		variantId?: string;
+		/** Variant to preselect, shown instead of the food's general value; null if it has to be chosen */
+		variantId?: string | null;
 		/** A name typed by the user, which must not be translated */
 		custom?: boolean;
-		onPick: (food: FoodItem, variantId?: string) => void;
+		onPick: (food: FoodItem, variantId?: string | null) => void;
 	}
 
 	let { food, badge, variantId, custom = false, onPick }: Props = $props();
@@ -32,13 +32,15 @@
 		<span class="title">
 			<span class="name">{custom ? food.nameDe : foodName(food.nameDe, food.nameEn)}</span>
 			{#if variant}<span class="badge">{t(variant.label)}</span>{/if}
+			{#if variantId === null}<span class="badge">{t('Sorte wählen')}</span>{/if}
 			{#if badge}<span class="badge">{badge}</span>{/if}
 		</span>
 		<span class="sub tabular">
-			{formatAmount(estimate.portion.grams)} {t(estimate.unitText)} · {formatCarbsPer100(khPer100g, estimate.unitText)}
+			<span>{formatAmount(estimate.portion.grams)} {t(estimate.unitText)}</span>
+			{#if variantId !== null}<span class="per-100">· {formatCarbsPer100(khPer100g, estimate.unitText)}</span>{/if}
 		</span>
 	</span>
-	<span class="units tabular">~{decimal(estimate.units)} {settingsStore.unitMode}</span>
+	<span class="units tabular">{variantId === null ? '–' : `~${decimal(estimate.units)}`} {settingsStore.unitMode}</span>
 </button>
 
 <style>
@@ -98,5 +100,38 @@
 		font-size: 0.9rem;
 		font-weight: 600;
 		white-space: nowrap;
+	}
+
+	/* Large text on a small phone: several results stay visible */
+	@container (max-width: 11rem) {
+		.browse-row {
+			justify-content: space-between;
+			row-gap: 0;
+			padding: 6px 4px;
+		}
+
+		.browse-row :global(.food-icon-slot),
+		.per-100 {
+			display: none;
+		}
+
+		/* Amount and units share the line below the name */
+		.main {
+			display: contents;
+		}
+
+		.title {
+			flex: 1 0 100%;
+			row-gap: 0;
+		}
+
+		.name {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 3;
+			line-clamp: 3;
+			overflow: hidden;
+			line-height: 1.2;
+		}
 	}
 </style>

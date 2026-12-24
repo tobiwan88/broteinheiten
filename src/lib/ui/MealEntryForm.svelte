@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { parseAmount } from '#lib/core/be/amount.ts';
+	import { isUnusuallyLarge } from '#lib/core/be/plausibility.ts';
+	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
 	import { isEstimatedEntry, withAmount } from '#lib/core/meal/entry.ts';
 	import { getEntryChoices, withChoices } from '#lib/core/meal/result.ts';
 	import { decimal, t } from '#lib/state/i18n.ts';
 	import { MAX_ENTRY_NAME_LENGTH, mealStore } from '#lib/state/meal.svelte.ts';
-	import { amountInput, entryName, formatUnits } from '#lib/state/mealFormat.ts';
+	import { amountInput, entryName, formatEntryAmount, formatUnits } from '#lib/state/mealFormat.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { StoredMealEntry } from '#lib/types/index.ts';
 	import RadioOptions from './RadioOptions.svelte';
@@ -36,6 +38,19 @@
 		resized && choices && choicesChanged ? withChoices(resized, { variantId, toppingIds }) : resized
 	);
 
+	let unusual = $derived(
+		changed !== null &&
+			changed.carbsGrams > entry.carbsGrams &&
+			isUnusuallyLarge({
+				amount: changed.grams,
+				carbsGrams: changed.carbsGrams,
+				usualAmounts: [
+					entry.grams,
+					...((entry.foodId ? FOOD_MAP[entry.foodId]?.portions : undefined) ?? []).map(({ grams }) => grams),
+				],
+			})
+	);
+
 	function toggleTopping(id: string) {
 		toppingIds = toppingIds.includes(id)
 			? toppingIds.filter((item) => item !== id)
@@ -62,7 +77,8 @@
 <SheetForm
 	data-testid="meal-entry-form"
 	aria-label={`${t('Bearbeiten')} · ${initial.name}`}
-	preview={changed && `${decimal(changed.carbsGrams)} ${t('g')} ${t('KH')} · ${formatUnits(changed.carbsGrams, isEstimatedEntry(changed))}`}
+	preview={changed && `${isEstimatedEntry(changed) ? '~' : ''}${decimal(changed.carbsGrams)} ${t('g')} ${t('KH')} · ${formatUnits(changed.carbsGrams, isEstimatedEntry(changed))}`}
+	unusual={unusual && changed ? `${formatEntryAmount(changed)} · ${formatUnits(changed.carbsGrams)}` : null}
 	error={error?.message}
 	onSubmit={save}
 	onCancel={onClose}

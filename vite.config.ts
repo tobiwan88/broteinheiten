@@ -115,6 +115,8 @@ export default defineConfig(({ command }) => ({
 		sveltekit({
 			adapter: adapter(),
 			preprocess: vitePreprocess(),
+			// e2e/update.spec.ts keeps a second production build next to the first one.
+			outDir: process.env.BE_OUT_DIR ?? '.svelte-kit',
 		}),
 	],
 	resolve: {

@@ -18,7 +18,7 @@ npm run lint              # ESLint (TS + Svelte + TDZ guard)
 npm run test              # Vitest unit tests (src/lib/{core,state}/__tests__/)
 npm run test:e2e          # Playwright E2E (Chrome + WebKit, real ONNX WASM + Tesseract OCR)
 npm run test:e2e:offline  # Warm session offline (dev server)
-npm run test:e2e:cold-start  # Production build: offline setup + cold offline launch
+npm run test:e2e:cold-start  # Production builds: offline setup, cold launch, interrupted update
 npm run build             # Copy WASM assets + SvelteKit production build (adapter-vercel)
 npm run build:embeddings  # Recompute 512-dim MobileCLIP2-S0 embeddings -> static/models/food-embeddings.json
 npm run import:bls4 -- <xlsx>  # Rebuild full BLS 4.0 catalog -> static/data/bls4-catalog.json

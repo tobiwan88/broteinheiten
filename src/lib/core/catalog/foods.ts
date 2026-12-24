@@ -913,6 +913,54 @@ export const DE_CORE_FOODS: FoodItem[] = [
       { id: 'cashew', label: 'Cashewkerne', khPer100g: 27.0, note: 'deutlich mehr KH als andere Nüsse!' },
     ],
   },
+  // ─── OHNE BLS-EINTRAG ────────────────────────────────────────────────────────
+  // USDA FoodData Central (SR Legacy): Kohlenhydrate abzüglich Ballaststoffen, wie im BLS.
+  {
+    // FDC 174899: 52,4 g − 1,6 g
+    id: 'bagel',
+    nameDe: 'Bagel',
+    category: 'backwaren',
+    pack: 'de-core',
+    khPer100g: 50.8,
+    sugarPer100g: 8.4,
+    promptsEn: [],
+    visionEnabled: false,
+    portions: [
+      { label: 'Klein', grams: 70, description: 'kleiner Bagel (70 g)' },
+      { label: 'Mittel', grams: 95, description: 'normaler Bagel (95 g)' },
+      { label: 'Groß', grams: 120, description: 'großer Bagel (120 g)' },
+    ],
+  },
+  {
+    // FDC 170718: 14,9 g − 0,9 g
+    id: 'chicken-nuggets',
+    nameDe: 'Chicken Nuggets',
+    category: 'auswaerts',
+    pack: 'de-core',
+    khPer100g: 14.0,
+    promptsEn: [],
+    visionEnabled: false,
+    portions: [
+      { label: 'Klein', grams: 65, description: '4 Stück (65 g)' },
+      { label: 'Mittel', grams: 100, description: '6 Stück (100 g)' },
+      { label: 'Groß', grams: 150, description: '9 Stück (150 g)' },
+    ],
+  },
+  {
+    // FDC 168445, dicke Pommes aus dem Ofen: 27,0 g − 2,6 g
+    id: 'kartoffelecken',
+    nameDe: 'Kartoffelecken / Wedges',
+    category: 'auswaerts',
+    pack: 'de-core',
+    khPer100g: 24.4,
+    promptsEn: [],
+    visionEnabled: false,
+    portions: [
+      { label: 'Klein', grams: 100, description: 'kleine Beilage (100 g)' },
+      { label: 'Mittel', grams: 150, description: 'normale Beilage (150 g)' },
+      { label: 'Groß', grams: 250, description: 'große Portion (250 g)' },
+    ],
+  },
 ];
 
 export const FOODS: FoodItem[] = [

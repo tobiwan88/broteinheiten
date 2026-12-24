@@ -1,22 +1,48 @@
 import { checkEnergy } from './energyCheck.ts';
+import { readLabelTable, type TablePass, type TableResult } from './labelTable.ts';
+import { mentionsPer100 } from './nutritionColumns.ts';
 import { parseNutritionText, type ParsedNutrition } from './nutritionParser.ts';
 import type { OcrImageOptions } from './ocrImage.ts';
+import { locateTable, toRegion, type OcrWord, type TableRegion } from './tableLayout.ts';
 
-export interface OcrPassResult {
-  rawText: string;
-  confidence?: number;
-  /** Size of the original image */
-  width: number;
-  height: number;
+export interface PageOptions extends OcrImageOptions {
+  /**
+   * `page`: looks for columns and paragraphs; `text`: one block, which keeps table rows together;
+   * `sparse`: scattered text on a busy background
+   */
+  layout: 'page' | 'text' | 'sparse';
 }
 
-export type LabelReading = OcrPassResult & { parsed: ParsedNutrition };
+export interface PageReading {
+  rawText: string;
+  confidence?: number;
+  /** In pixels of the photo */
+  words: OcrWord[];
+}
 
-const FULL: OcrImageOptions = {};
+/** The photo of a label and the ways to read it. */
+export interface LabelSource {
+  width: number;
+  height: number;
+  readPage: (options: PageOptions) => Promise<PageReading>;
+  readTable: (region: TableRegion, words: OcrWord[], textHeight: number) => Promise<TablePass>;
+}
+
+export interface LabelReading {
+  rawText: string;
+  confidence?: number;
+  width: number;
+  height: number;
+  parsed: ParsedNutrition;
+}
+
+type ParsedPage = PageReading & { parsed: ParsedNutrition };
+
+const BLOCK: PageOptions = { maxDimension: 1700, enlarge: true, layout: 'text' };
+const FULL: PageOptions = { layout: 'page' };
+const CLEANED: PageOptions = { maxDimension: 1700, enlarge: true, clean: true, layout: 'sparse' };
 /** Different character sizes make Tesseract stumble over different places. */
-const ENLARGED: OcrImageOptions = { maxDimension: 1700, enlarge: true };
-const CENTER: OcrImageOptions = { cropFraction: 0.76 };
-const MIN_CENTER_DIMENSION = 600;
+const TABLE_TEXT_HEIGHTS = [32, 56] as const;
 const MAX_DIFFERENCE = 0.2;
 const NOT_RECOGNIZED = 'Kohlenhydrate pro 100 g konnten nicht sicher erkannt werden.';
 
@@ -39,61 +65,111 @@ function isUnopposed(reading: ParsedNutrition, other: ParsedNutrition): boolean 
   );
 }
 
+function pickParsed(reading: ParsedPage, other: ParsedPage): ParsedPage | undefined {
+  if (reading.parsed.khSupport === 'table') return reading;
+  if (other.parsed.khSupport === 'table') return other;
+  if (agrees(reading.parsed, other.parsed)) {
+    // Only one pass may have read the "100 ml" of the header
+    return other.parsed.isLiquid ? other : reading;
+  }
+  if (isUnopposed(reading.parsed, other.parsed)) return reading;
+  return isUnopposed(other.parsed, reading.parsed) ? other : undefined;
+}
+
 /** Keeps the text, but none of the numbers that would end up in a calculation. */
-function withoutCarbs(reading: LabelReading): LabelReading {
-  const { warnings } = reading.parsed;
+function withoutCarbs(parsed: ParsedNutrition): ParsedNutrition {
+  const { warnings } = parsed;
   return {
-    ...reading,
-    parsed: {
-      ...reading.parsed,
-      khPer100g: undefined,
-      khSupport: undefined,
-      khPerServing: undefined,
-      sugarPer100g: undefined,
-      warnings: warnings.includes(NOT_RECOGNIZED) ? warnings : [...warnings, NOT_RECOGNIZED],
-    },
+    ...parsed,
+    khPer100g: undefined,
+    khSupport: undefined,
+    khPerServing: undefined,
+    sugarPer100g: undefined,
+    warnings: warnings.includes(NOT_RECOGNIZED) ? warnings : [...warnings, NOT_RECOGNIZED],
+  };
+}
+
+function fromTable(
+  table: TableResult,
+  { ingredients, detectedLines }: ParsedNutrition
+): ParsedNutrition {
+  const { isLiquid, servingGrams, khPer100g } = table;
+  return {
+    ...table,
+    khSupport: 'table',
+    khPerServing:
+      servingGrams === undefined ? undefined : Math.round(servingGrams * khPer100g) / 100,
+    isLiquid: isLiquid || undefined,
+    detectedLines,
+    warnings: isLiquid ? ['Werte scheinen sich auf 100 ml zu beziehen (Getränk/Flüssigkeit).'] : [],
+    ...(ingredients ? { ingredients } : {}),
   };
 }
 
 /**
- * Reads a nutrition label. A carb value counts only if the table itself confirms it (serving column
- * or energy balance), a second pass reads the same, or the stated energy allows it and the second
- * pass does not object. Everything else is reported as "not recognized" rather than guessed.
+ * Reads a nutrition label. The whole photo shows where the table is; the table is then read enlarged
+ * until its cells confirm each other (`readLabelTable`). Without a table the plain text has to do: a
+ * value counts only if the text itself confirms it (serving column or energy balance), a second pass
+ * reads the same, or the stated energy allows it and the second pass does not object. Everything
+ * else is reported as "not recognized" rather than guessed.
  */
-export async function readNutritionLabel(
-  recognize: (image: OcrImageOptions) => Promise<OcrPassResult>
-): Promise<LabelReading> {
-  const read = async (image: OcrImageOptions): Promise<LabelReading> => {
-    const result = await recognize(image);
-    return { ...result, parsed: parseNutritionText(result.rawText) };
+export async function readNutritionLabel(source: LabelSource): Promise<LabelReading> {
+  const { width, height } = source;
+  const pages: ParsedPage[] = [];
+  const read = async (options: PageOptions): Promise<ParsedPage> => {
+    const page = await source.readPage(options);
+    const reading = { ...page, parsed: parseNutritionText(page.rawText) };
+    pages.push(reading);
+    return reading;
   };
-  const pick = (reading: LabelReading, other: LabelReading): LabelReading | undefined => {
-    if (reading.parsed.khSupport === 'table') return reading;
-    if (other.parsed.khSupport === 'table') return other;
-    if (agrees(reading.parsed, other.parsed)) {
-      // Only one pass may have read the "100 ml" of the header
-      return other.parsed.isLiquid ? other : reading;
-    }
-    return isUnopposed(reading.parsed, other.parsed) ? reading : undefined;
+  const best = (): ParsedPage =>
+    pages.reduce((a, b) => (b.parsed.detectedLines.length > a.parsed.detectedLines.length ? b : a));
+  const finish = (parsed: ParsedNutrition): LabelReading => {
+    const { rawText, confidence } = best();
+    return { rawText, confidence, width, height, parsed };
   };
+
+  let region: TableRegion | undefined;
+  let regionWords: OcrWord[] = [];
+  const locate = ({ words }: ParsedPage): void => {
+    if (region) return;
+    region = locateTable(words);
+    if (region) regionWords = words;
+  };
+  const crops = new Map<number, TablePass>();
+  const readCrop = async (textHeight: number): Promise<void> => {
+    if (!region || crops.has(textHeight)) return;
+    crops.set(textHeight, await source.readTable(region, regionWords, textHeight));
+  };
+  const solve = (): LabelReading | undefined => {
+    const table = region;
+    if (!table) return undefined;
+    const passes = pages.map(({ words }) => ({ words: toRegion(words, table) }));
+    const result = readLabelTable([...passes, ...crops.values()]);
+    return result && finish(fromTable(result, best().parsed));
+  };
+
+  const [small, large] = TABLE_TEXT_HEIGHTS;
+  const block = await read(BLOCK);
+  locate(block);
+  await readCrop(small);
+  let solved = solve();
+  if (solved) return solved;
 
   const full = await read(FULL);
-  if (full.parsed.khSupport === 'table') return full;
-  const enlarged = await read(ENLARGED);
-  const picked = pick(full, enlarged);
-  if (picked) return picked;
+  locate(full);
+  if (!region) locate(await read(CLEANED));
+  await readCrop(small);
+  solved = solve();
+  if (solved) return solved;
+  await readCrop(large);
+  solved = solve();
+  if (solved) return solved;
 
-  const readings = [full, enlarged];
-  const canCrop = Math.min(full.width, full.height) >= MIN_CENTER_DIMENSION;
-  if (full.parsed.khPer100g === undefined && canCrop) {
-    const center = await read(CENTER);
-    const pickedCenter = pick(center, enlarged);
-    if (pickedCenter) return pickedCenter;
-    readings.push(center);
-  }
-
-  const best = readings.reduce((a, b) =>
-    b.parsed.detectedLines.length > a.parsed.detectedLines.length ? b : a
-  );
-  return withoutCarbs(best);
+  // Plain text cannot tell which column a number belongs to, so the reference must have been read
+  const picked = pickParsed(full, block);
+  const hasBasis = pages.some(({ rawText }) => mentionsPer100(rawText.split('\n')));
+  return picked && hasBasis
+    ? { ...finish(picked.parsed), rawText: picked.rawText }
+    : finish(withoutCarbs(best().parsed));
 }

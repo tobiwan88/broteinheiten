@@ -89,7 +89,7 @@ test('1. Food-Vision End-to-End (Auto-Mode): Apfel & Banane über MobileCLIP2-S0
   await expect(page.locator('.hero-be-sub')).toContainText('22,8 g Kohlenhydrate');
 
   // Bestätigen → springt direkt zurück zur Kamera & zeigt die schwebende Mahlzeit-Pill
-  await page.getByRole('button', { name: /Bestätigen · 1,9 BE/ }).click();
+  await page.getByRole('button', { name: /Bestätigen · ~1,9 BE/ }).click();
   await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · ~1,9 BE \(1 Teil\)/);
 
   // Direkt nächstes Foto (Banane) hochladen (warmes Modell!)

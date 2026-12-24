@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { BlsCatalogEntry } from '../catalog/bls.ts';
-import { isRawFood, needsRawLabel, readEverydaySearch } from '../catalog/everyday.ts';
+import { isRawFood, needsRawLabel } from '../catalog/everyday.ts';
+import { EVERYDAY_FOODS } from '../catalog/everydayFoods.ts';
+import { normalizeSearchText } from '../catalog/fuzzy.ts';
 import { getFoodsByPacks } from '../catalog/foods.ts';
 import { searchFoods } from '../catalog/search.ts';
 import { blsMessages } from '../../state/blsMessages.ts';
@@ -150,14 +152,29 @@ describe('everyday search terms', () => {
 	});
 
 	it('only refers to foods that exist', () => {
-		const terms = ['Nudeln', 'Vollkornnudeln', 'Reis', 'Linsen', 'Brot', 'Toast', 'Bohnen', 'Haferbrei', 'каша'];
 		const known = new Set([...curated.map(({ id }) => id), ...bls.map(({ nameDe }) => nameDe)]);
-		const foods = terms.flatMap((term) => [
-			...readEverydaySearch(term).foods,
-			...readEverydaySearch(`${term} roh`).foods,
-		]);
-		expect(foods.length).toBeGreaterThan(20);
-		expect(foods.filter((food) => !known.has(food))).toEqual([]);
+		const variants = new Set(
+			curated.flatMap(({ id, variants = [] }) => ['?', ...variants.map((variant) => variant.id)].map((v) => `${id}#${v}`))
+		);
+		const unknown = EVERYDAY_FOODS.flatMap(({ foods, raw = [] }) => [...foods, ...raw]).filter((food) =>
+			food.includes('#') ? !variants.has(food) : !known.has(food)
+		);
+		expect(unknown).toEqual([]);
+	});
+
+	it('gives every term one meaning', () => {
+		const owners = new Map<string, number>();
+		const conflicts = EVERYDAY_FOODS.flatMap(({ terms }, index) =>
+			terms
+				.split(',')
+				.map(normalizeSearchText)
+				.filter((term) => {
+					const isTaken = owners.has(term);
+					owners.set(term, index);
+					return isTaken;
+				})
+		);
+		expect(conflicts).toEqual([]);
 	});
 
 	it.each([

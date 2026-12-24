@@ -62,6 +62,125 @@ test('"Cola Zero" preselects the sugar-free variant, visible on a small phone', 
 	await expect(page.locator('.hero-be-value')).toHaveText('2,9');
 });
 
+test('the amount stays visible on a small phone, even with a wide font', async ({ page }) => {
+	await page.goto('/');
+	// Fallback fonts such as DejaVu Sans on Linux are far wider than San Francisco
+	await page.addStyleTag({ content: '* { font-family: Verdana, "DejaVu Sans", sans-serif !important; }' });
+	for (const name of ['Brötchen', 'Cola']) {
+		await search(page, name);
+		await pickFirst(page, name);
+		await expectAboveFooter(page, page.locator('.amount-field'));
+		// Room for one more line
+		const [field, footer] = await Promise.all([
+			page.locator('.amount-field').boundingBox(),
+			page.locator('.bs-docked .bs-footer').boundingBox(),
+		]);
+		expect(footer!.y - (field!.y + field!.height)).toBeGreaterThan(20);
+		await page.getByRole('button', { name: /Bestätigen/ }).tap();
+		await expect(pill(page)).toBeVisible();
+	}
+});
+
+test('several results stay visible with large text', async ({ page }) => {
+	await page.goto('/');
+	await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+	for (const query of ['Reis', 'Brot', 'Käsespätzle']) {
+		if (query === 'Reis') await search(page, query);
+		else await page.getByRole('searchbox').fill(query);
+		await expect(page.locator('.browse-row').first()).toContainText(query, { ignoreCase: true });
+		const [body, rows] = await Promise.all([
+			page.locator('.bs-modal .bs-body').boundingBox(),
+			page.locator('.browse-row').evaluateAll((all) => all.map((row) => row.getBoundingClientRect().bottom)),
+		]);
+		expect(rows.filter((bottom) => bottom <= body!.y + body!.height).length).toBeGreaterThanOrEqual(2);
+	}
+	// Moved behind the results, not removed
+	await page.getByRole('button', { name: 'KH direkt eingeben' }).tap();
+	await expect(page.getByTestId('carbs-form')).toBeVisible();
+});
+
+test('a word that fits several variants leaves the choice to the user', async ({ page }) => {
+	await page.goto('/');
+	await search(page, 'Kuchen');
+	const row = page.locator('.browse-row').first();
+	await expect(row).toContainText('Sorte wählen');
+	await expect(row).toContainText('– BE');
+	await row.tap();
+	await expect(page.locator('.hero-origin')).toHaveText('Bitte Sorte wählen.');
+	await expect(page.locator('.hero-be-value')).toHaveText('–');
+	await expect(page.getByRole('radio', { name: /kuchen/ }).first()).not.toBeChecked();
+	await expect(page.getByRole('button', { name: 'Bestätigen' })).toBeDisabled();
+	await page.getByRole('radio', { name: 'Käsekuchen' }).tap();
+	await expect(page.getByRole('button', { name: /Bestätigen · ~\d+,\d BE/ })).toBeEnabled();
+});
+
+test('a typo shows similar names as such', async ({ page }) => {
+	await page.goto('/');
+	await search(page, 'Käsekuhcen');
+	await expect(page.getByText('Kein genauer Treffer.')).toBeVisible();
+	await expect(page.locator('.browse-row').first()).toContainText('Käsekuchen');
+});
+
+test('an unusually large amount is asked about once', async ({ page }) => {
+	await page.goto('/');
+	await search(page, 'Brötchen');
+	await pickFirst(page, 'Brötchen');
+	await page.getByLabel('Menge in g').fill('650');
+	await page.getByRole('button', { name: /Bestätigen/ }).tap();
+	const check = page.getByRole('alertdialog');
+	await expect(check).toContainText('650 g · 27,6 BE');
+	await check.getByRole('button', { name: 'Menge ändern' }).tap();
+	await expect(page.getByLabel('Menge in g')).toBeFocused();
+	await page.getByRole('button', { name: /Bestätigen/ }).tap();
+	await check.getByRole('button', { name: 'Ja, stimmt' }).tap();
+	await expect(pill(page)).toContainText('27,6 BE');
+
+	await pill(page).tap();
+	await page.getByRole('button', { name: 'KH direkt eingeben' }).tap();
+	await page.getByLabel('Kohlenhydrate (g)').fill('450');
+	await page.getByRole('button', { name: 'Hinzufügen', exact: true }).tap();
+	await expect(check).toContainText('450 g KH · 37,5 BE');
+	await check.getByRole('button', { name: 'Menge ändern' }).tap();
+	await page.getByLabel('Kohlenhydrate (g)').fill('45');
+	await page.getByRole('button', { name: 'Hinzufügen', exact: true }).tap();
+	await expect(page.locator('.entry-row')).toHaveCount(2);
+});
+
+for (const camera of ['with', 'without']) {
+	test(`the message about an added food covers no control ${camera} camera`, async ({ page }) => {
+		if (camera === 'without') {
+			await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { value: undefined }));
+		}
+		await page.goto('/');
+		for (const size of ['100%', '200%']) {
+			await page.addStyleTag({ content: `html { font-size: ${size} !important; }` });
+			await search(page, 'Apfel');
+			await pickFirst(page, 'Apfel');
+			await page.getByRole('button', { name: /Bestätigen/ }).tap();
+			const toast = page.locator('.optic-toast');
+			await expect(toast).toHaveText('Apfel (~1,4 BE) hinzugefügt');
+			const box = (await toast.boundingBox())!;
+			const covered = await page.getByRole('button').evaluateAll(
+				(buttons, area) =>
+					buttons
+						.map((button) => ({ name: button.textContent || button.ariaLabel, rect: button.getBoundingClientRect() }))
+						.filter(
+							({ rect }) =>
+								rect.width > 0 &&
+								rect.left < area.x + area.width &&
+								rect.right > area.x &&
+								rect.top < area.y + area.height &&
+								rect.bottom > area.y
+						)
+						.map(({ name }) => name),
+				box
+			);
+			expect(covered).toEqual([]);
+			await expect(toast).toHaveCount(0);
+		}
+	});
+}
+
 test('a custom food with a portion of 1 g can be used', async ({ page }) => {
 	const errors: string[] = [];
 	page.on('pageerror', ({ message }) => errors.push(message));
@@ -90,7 +209,7 @@ test('food is added from the meal, edited there, and survives clearing', async (
 	await page.getByRole('button', { name: /Nutella/ }).tap();
 	await page.getByRole('button', { name: 'Speichern', exact: true }).tap();
 	// 65 g x 44 g/100 g + 11 g = 39,6 g
-	await expect(page.locator('.total-meta')).toHaveText(/39,6 g KH\s*·\s*4,0 KE/);
+	await expect(page.locator('.total-meta')).toHaveText(/~39,6 g KH\s*·\s*~4,0 KE/);
 	await expect(page.locator('.total-number')).toHaveText('3,3');
 	await expect(page.locator('.entry-variant')).toHaveText('Vollkorn / Körner · + Nutella');
 

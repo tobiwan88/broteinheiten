@@ -36,7 +36,12 @@ describe('half-written model file', () => {
     vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1, 2, 3])));
 
     expect((await getModelCacheStatus()).cachedModels).toEqual([]);
-    const result = await fetchModelWithCache('model.onnx', 'https://example.test/model');
+    const result = await fetchModelWithCache({
+      key: 'model.onnx',
+      url: 'https://example.test/model',
+      bytes: 3,
+      sha256: '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+    });
     expect(result.fromCache).toBe(false);
     expect(result.buffer.byteLength).toBe(3);
   });

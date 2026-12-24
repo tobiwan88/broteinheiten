@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isEstimatedEntry } from '#lib/core/meal/entry.ts';
 	import { t, decimal, itemCount } from '#lib/state/i18n.ts';
 	import DeletableRow from './DeletableRow.svelte';
 	import { getSavedMealTotals, savedMealsStore } from '#lib/state/savedMeals.svelte.ts';
@@ -49,7 +50,7 @@
 							<div class="row-main">
 								<div class="row-name">{row.template.name}</div>
 								<div class="row-sub tabular">
-									{itemCount(row.template.entries.length)} · {decimal(row.totals.carbsGrams)} {t('g')} {t('KH')}
+									{itemCount(row.template.entries.length)} · {row.template.entries.some(isEstimatedEntry) ? '~' : ''}{decimal(row.totals.carbsGrams)} {t('g')} {t('KH')}
 								</div>
 							</div>
 							<span class="row-units tabular">{formatMealUnits(row.template.entries)}</span>

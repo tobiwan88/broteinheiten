@@ -39,7 +39,7 @@
 		/** Keeps tab and query of the last visit */
 		resume?: boolean;
 		onClose: () => void;
-		onPickFood: (food: FoodItem, variantId?: string) => void;
+		onPickFood: (food: FoodItem, variantId?: string | null) => void;
 		/** Called after carbs were added to the meal without a food */
 		onOpenMeal?: () => void;
 		savedMeals?: Snippet;
@@ -160,7 +160,8 @@
 	label={dialogTitle}
 	{title}
 	closeLabel={t('Suche schließen')}
-	height={form ? undefined : 'min(80dvh, 660px)'}
+	height={form ? undefined : query ? 'min(92dvh, 660px)' : 'min(80dvh, 660px)'}
+	compactTitle={form === null && query !== ''}
 	{onClose}
 	footer={form ? undefined : footer}
 >
@@ -180,20 +181,7 @@
 			onCancel={() => (form = null)}
 		/>
 	{:else}
-		<div class="triggers">
-			<button
-				type="button"
-				data-testid="custom-food-open-btn"
-				onclick={() => (form = { kind: 'food', food: null })}
-			>
-				<Plus size={16} aria-hidden="true" />
-				{t('Eigenes Lebensmittel')}
-			</button>
-			<button type="button" data-testid="carbs-open-btn" onclick={() => (form = { kind: 'carbs' })}>
-				<Plus size={16} aria-hidden="true" />
-				{t('KH direkt eingeben')}
-			</button>
-		</div>
+		{#if !query}{@render quickActions()}{/if}
 		<StorageNotice error={unreadable ? 'load' : null} />
 		{#if favoritesStore.droppedLegacy}
 			<div class="dropped" role="note">
@@ -236,6 +224,9 @@
 		{/if}
 		{#if hits.length > 0}
 			<section>
+				{#if hits[0]?.isSimilarName}
+					<p class="similar" role="status">{t('Kein genauer Treffer. Ähnliche Namen:')}</p>
+				{/if}
 				{#each hits as { food, variantId } (food.id)}
 					<div class="row">
 						<BrowseRow
@@ -257,12 +248,37 @@
 				{t(blsLoading ? 'Weitere Lebensmittel werden geladen…' : 'Weitere Lebensmittel konnten nicht geladen werden.')}
 			</p>
 		{/if}
+		{#if query}
+			{@render quickActions()}
+			{@render source()}
+		{/if}
 	{/if}
 </BottomSheet>
 
+{#snippet quickActions()}
+	<div class="triggers">
+		<button
+			type="button"
+			data-testid="custom-food-open-btn"
+			onclick={() => (form = { kind: 'food', food: null })}
+		>
+			<Plus size={16} aria-hidden="true" />
+			{t('Eigenes Lebensmittel')}
+		</button>
+		<button type="button" data-testid="carbs-open-btn" onclick={() => (form = { kind: 'carbs' })}>
+			<Plus size={16} aria-hidden="true" />
+			{t('KH direkt eingeben')}
+		</button>
+	</div>
+{/snippet}
+
+{#snippet source()}
+	<p class="source">{t('Daten')}: {BLS_SOURCE}</p>
+{/snippet}
+
 {#snippet footer()}
 	<BrowseFilter bind:tab={activeTab} bind:query={input} />
-	<p class="source">{t('Daten')}: {BLS_SOURCE}</p>
+	{#if !query}{@render source()}{/if}
 {/snippet}
 
 <style>
@@ -274,6 +290,7 @@
 	}
 
 	.row {
+		container-type: inline-size;
 		display: flex;
 		align-items: center;
 		border-bottom: 1px solid var(--sheet-hairline);
@@ -303,6 +320,12 @@
 		min-height: 44px;
 		font-weight: 600;
 		color: var(--accent-strong);
+	}
+
+	.similar {
+		padding: 4px;
+		font-size: 0.88rem;
+		color: var(--sheet-text-muted);
 	}
 
 	.status-note {

@@ -98,15 +98,19 @@ export async function loadBlsCatalog(): Promise<BlsCatalogEntry[]> {
 
 const RAW_WEIGHT = 0.6;
 const EVERYDAY_SCORE = 300;
+/** While still typing: before other words with this beginning, after foods that match in full. */
+const EVERYDAY_PREFIX_SCORE = 115;
 
 /** Reihenfolge nach Alltagsnutzen: übliche Lebensmittel zuerst, Rohware nach Zubereitetem. */
 export function getEverydayRanking(
   query: string
 ): (food: { id?: string; nameDe: string; category: FoodCategory }, score: number) => number {
-  const { foods, wantsRaw } = readEverydaySearch(query);
+  const { foods, isPrefix, wantsRaw } = readEverydaySearch(query);
   return (food, score) => {
-    const position = foods.findIndex((key) => key === food.id || key === food.nameDe);
-    if (position >= 0) return EVERYDAY_SCORE - position;
+    const position = foods.findIndex(({ key }) => key === food.id || key === food.nameDe);
+    if (position >= 0) {
+      return isPrefix ? Math.max(score, EVERYDAY_PREFIX_SCORE - position) : EVERYDAY_SCORE - position;
+    }
     return !wantsRaw && isRawFood(food) ? score * RAW_WEIGHT : score;
   };
 }

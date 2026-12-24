@@ -78,9 +78,10 @@ export function damerauLevenshtein(a: string, b: string, maxDist: number): numbe
   return prev[lenB] ?? maxDist + 1;
 }
 
+/** Kurze Wörter sind mit einem anderen Buchstaben meist ein anderes Lebensmittel ("coke", "cake"). */
 function allowedTypos(tokenLength: number): number {
-  if (tokenLength <= 3) return 0;
-  if (tokenLength <= 6) return 1;
+  if (tokenLength <= 4) return 0;
+  if (tokenLength <= 7) return 1;
   return 2;
 }
 

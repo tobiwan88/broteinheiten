@@ -15,7 +15,7 @@ const CACHE_NAME = `${SHELL_PREFIX}${version}`;
 
 const EXCLUDED_PRECACHE_PATHS = new Set(['/sw.js', '/service-worker.js']);
 
-const NETWORK_FIRST_PREFIXES = ['/models/', '/data/'];
+const IMMUTABLE_PREFIX = '/_app/immutable/';
 const RUNTIME_PREFIXES = ['/ort/', '/wasm/', '/tesseract/', '/tessdata/'];
 
 function toRootPath(rawPath: string): string {
@@ -32,9 +32,9 @@ function shouldPrecacheAsset(rawPath: string): boolean {
 	return !isRuntimePath(p);
 }
 
+/** Every file of this version except the start page, which `installShell` stores last. */
 const PRECACHE_URLS = Array.from(
 	new Set([
-		'/',
 		...immutable.map((entry) => toRootPath(entry.path)),
 		...assets.filter((entry) => shouldPrecacheAsset(entry.path)).map((entry) => toRootPath(entry.path)),
 	])
@@ -55,63 +55,92 @@ function storeCopy(event: FetchEvent, cache: Cache, response: Response): void {
 	event.waitUntil(cache.put(event.request, response.clone()).catch(() => undefined));
 }
 
-async function cacheFirst(event: FetchEvent, cacheName: string): Promise<Response> {
+/** Runtime files with fixed URLs, shared by all versions (see `refreshRuntimeCache`). */
+async function runtimeFirst(event: FetchEvent): Promise<Response> {
 	const { request } = event;
-	const cache = await caches.open(cacheName);
-	// Static modules are identical for prefetch, worker and import requests,
-	// even when the server sends Vary: Origin.
-	const runtimeAsset = cacheName === RUNTIME_CACHE_NAME;
-	const moduleAsset = runtimeAsset ||
-		new URL(request.url).pathname.startsWith('/_app/immutable/');
-	const cached = await cache.match(request, { ignoreVary: moduleAsset });
+	const cache = await caches.open(RUNTIME_CACHE_NAME);
+	// Identical for prefetch, worker and import requests, even with Vary: Origin.
+	const cached = await cache.match(request, { ignoreVary: true });
 	if (cached) return cached;
-	if (moduleAsset && !runtimeAsset) {
-		const previous = await matchPreviousShells(CACHE_NAME, request);
-		if (previous) return previous;
-	}
 
-	// Runtime URLs carry no version: never accept an old copy from the HTTP cache.
-	const response = await fetch(request, runtimeAsset ? { cache: 'no-cache' } : undefined);
+	// These URLs carry no version: never accept an old copy from the HTTP cache.
+	const response = await fetch(request, { cache: 'no-cache' });
 	// The offline setup (`ensureCachedAsset`) asks with `no-cache` and stores the file itself.
-	if (!(runtimeAsset && request.cache === 'no-cache')) storeCopy(event, cache, response);
+	if (request.cache !== 'no-cache') storeCopy(event, cache, response);
 	return response;
 }
 
-async function networkFirst(event: FetchEvent, fallbackPath?: string): Promise<Response> {
-	const { request } = event;
-	const cache = await caches.open(CACHE_NAME);
+/**
+ * Files of the app itself. The shell is complete after installation and never changes afterwards:
+ * a response fetched later may belong to another deployment, so nothing is written back.
+ */
+async function shellFirst(request: Request): Promise<Response> {
+	const shell = await caches.open(CACHE_NAME);
+	const cached = await shell.match(request, { ignoreVary: true });
+	if (cached) return cached;
+
+	if (new URL(request.url).pathname.startsWith(IMMUTABLE_PREFIX)) {
+		const previous = await matchPreviousShells(CACHE_NAME, request);
+		if (previous) return previous;
+	}
 	try {
-		const response = await fetch(request);
-		storeCopy(event, cache, response);
-		return response;
+		return await fetch(request);
 	} catch (err) {
-		const cached = await cache.match(request);
-		if (cached) return cached;
-
 		// Assets cached during optional offline setup before SW activation live here
-		const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
-		const runtimeCached = await runtimeCache.match(request);
+		const runtimeCached = await (await caches.open(RUNTIME_CACHE_NAME)).match(request);
 		if (runtimeCached) return runtimeCached;
+		throw err;
+	}
+}
 
-		if (fallbackPath) {
-			const fallback = await cache.match(fallbackPath);
-			if (fallback) return fallback;
-		}
+/** The start page always comes from the shell, so a slow server cannot hold back the launch. */
+async function navigate(request: Request): Promise<Response> {
+	const shell = await caches.open(CACHE_NAME);
+	const startPage = await shell.match('/', { ignoreVary: true });
+	if (startPage && new URL(request.url).pathname === '/') return startPage;
+	try {
+		return await fetch(request);
+	} catch (err) {
+		if (startPage) return startPage;
+		throw err;
+	}
+}
+
+/** The start page must belong to this version: a deployment may go live during the installation. */
+async function fetchStartPage(): Promise<Response> {
+	const response = await fetch('/', { cache: 'no-cache' });
+	if (!isCacheableResponse(response) || response.redirected) {
+		throw new Error(`Start page unavailable (${response.status})`);
+	}
+	const html = await response.clone().text();
+	const files = html.match(/\/_app\/immutable\/[\w./-]+/g) ?? [];
+	if (files.length === 0 || !files.every((file) => PRECACHE_URL_SET.has(file))) {
+		throw new Error('Start page belongs to another version');
+	}
+	return response;
+}
+
+/** A failed update leaves nothing behind and the previous shell, catalog and embeddings active. */
+async function installShell(): Promise<void> {
+	try {
+		const shell = await caches.open(CACHE_NAME);
+		const startPage = await fetchStartPage();
+		// Fixed URLs revalidate: the HTTP cache may hold the previous version's file.
+		await shell.addAll(
+			PRECACHE_URLS.map((url) =>
+				url.startsWith(IMMUTABLE_PREFIX) ? url : new Request(url, { cache: 'no-cache' })
+			)
+		);
+		await refreshRuntimeCache(__RUNTIME_ASSETS_VERSION__, RUNTIME_PATHS);
+		await shell.put('/', startPage);
+	} catch (err) {
+		await caches.delete(CACHE_NAME);
 		throw err;
 	}
 }
 
 sw.addEventListener('install', (event) => {
-	event.waitUntil(
-		(async () => {
-			const cache = await caches.open(CACHE_NAME);
-			// A failed update must leave the previous working shell, catalog and
-			// embeddings active. Cache.addAll commits the new set atomically.
-			await cache.addAll(PRECACHE_URLS);
-			await refreshRuntimeCache(__RUNTIME_ASSETS_VERSION__, RUNTIME_PATHS);
-			await sw.skipWaiting();
-		})()
-	);
+	event.waitUntil(installShell().then(() => sw.skipWaiting()));
 });
 
 sw.addEventListener('activate', (event) => {
@@ -143,22 +172,10 @@ sw.addEventListener('fetch', (event) => {
 	if (EXCLUDED_PRECACHE_PATHS.has(url.pathname)) return;
 
 	if (request.mode === 'navigate') {
-		event.respondWith(networkFirst(event, '/'));
-		return;
-	}
-
-	if (NETWORK_FIRST_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
-		event.respondWith(networkFirst(event));
-		return;
-	}
-
-	if (isRuntimePath(url.pathname)) {
-		event.respondWith(cacheFirst(event, RUNTIME_CACHE_NAME));
-		return;
-	}
-
-	if (PRECACHE_URL_SET.has(url.pathname) || url.pathname.startsWith('/_app/immutable/')) {
-		event.respondWith(cacheFirst(event, CACHE_NAME));
-		return;
+		event.respondWith(navigate(request));
+	} else if (isRuntimePath(url.pathname)) {
+		event.respondWith(runtimeFirst(event));
+	} else if (PRECACHE_URL_SET.has(url.pathname) || url.pathname.startsWith(IMMUTABLE_PREFIX)) {
+		event.respondWith(shellFirst(request));
 	}
 });

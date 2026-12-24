@@ -46,6 +46,12 @@ function markDamage(text: string): string {
   });
 }
 
+/**
+ * "3,0 g" wird oft als "3,09" oder "3,08" gelesen. Etiketten nennen Gramm mit einer Nachkommastelle,
+ * eine zweite 8 oder 9 ohne Einheit dahinter ist daher das "g".
+ */
+const GRAM_READ_AS_DIGIT_REGEX = /^(\d{1,3}[.,]\d)[89]$/;
+
 function parseChunk(chunk: string): OcrCell[] {
   const match = CELL_REGEX.exec(chunk);
   const value = match?.[1] ? parseOcrNumber(match[1]) : undefined;
@@ -80,6 +86,7 @@ export function readGramCells(rowText: string): OcrCell[] {
     if (!chunk || chunk.percent) continue;
     const next = chunks[i + 1];
     const nextIsUnit = next !== undefined && !next.percent && GRAM_UNIT_REGEX.test(next.text);
+    if (!nextIsUnit) chunk.text = chunk.text.replace(GRAM_READ_AS_DIGIT_REGEX, '$1g');
 
     if (!/\d/.test(chunk.text) && !chunk.damaged) {
       // "Og" / "l g": verlesene Ziffer mit Einheit; andere Wörter sind keine Zellen

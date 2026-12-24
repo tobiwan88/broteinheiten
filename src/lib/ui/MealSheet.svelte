@@ -33,10 +33,11 @@
 
 	let unitMode = $derived(settingsStore.unitMode);
 	let total = $derived(unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe);
-	let otherUnit = $derived(
-		unitMode === 'BE' ? `${decimal(mealStore.totalKe)} KE` : `${decimal(mealStore.totalBe)} BE`
-	);
 	let estimated = $derived(mealStore.entries.some(isEstimatedEntry));
+	let approx = $derived(estimated ? '~' : '');
+	let otherUnit = $derived(
+		`${approx}${unitMode === 'BE' ? `${decimal(mealStore.totalKe)} KE` : `${decimal(mealStore.totalBe)} BE`}`
+	);
 	let title = $derived(t(showHistory ? 'Verlauf' : 'Mahlzeit'));
 	let hasCurrentMeal = $derived(mealStore.count > 0 && !mealStore.stale);
 
@@ -145,7 +146,7 @@
 						<span class="total-unit">{unitMode}</span>
 					</div>
 					<div class="total-meta tabular">
-						<span>{decimal(mealStore.totalCarbs)} {t('g')} {t('KH')}</span>
+						<span>{approx}{decimal(mealStore.totalCarbs)} {t('g')} {t('KH')}</span>
 						<span aria-hidden="true">·</span>
 						<span>{otherUnit}</span>
 					</div>

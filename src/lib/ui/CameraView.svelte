@@ -19,6 +19,8 @@
 		frozenImageUrl?: string | null;
 		/** The next photo should show a nutrition table */
 		labelWanted?: boolean;
+		/** A message is on screen, which would cover the suggestions with large text */
+		hideSuggestions?: boolean;
 		onAnalyzeFile: (file: File) => void;
 		onPickFood: (food: FoodItem, source: 'vision', confidence: number) => void;
 		onLiveBarcode: (barcode: string, format: string) => void;
@@ -31,6 +33,7 @@
 		dimmed = false,
 		frozenImageUrl = null,
 		labelWanted = false,
+		hideSuggestions = false,
 		onAnalyzeFile,
 		onPickFood,
 		onLiveBarcode,
@@ -189,7 +192,7 @@
 				{/if}
 			</div>
 
-			{#if !camera.problem}
+			{#if !camera.problem && !hideSuggestions}
 				<div class="live-anchor">
 					{#if labelWanted}
 						<span class="live-hint" role="status">{t('Nährwerttabelle fotografieren')}</span>

@@ -41,6 +41,8 @@
 		maxHeight?: string;
 		height?: string;
 		closeLabel?: string;
+		/** Drops the visible title on small phones, e.g. while searching */
+		compactTitle?: boolean;
 		onClose?: () => void;
 		header?: Snippet;
 		children: Snippet;
@@ -56,6 +58,7 @@
 		maxHeight,
 		height,
 		closeLabel,
+		compactTitle = false,
 		onClose,
 		header,
 		children,
@@ -90,7 +93,7 @@
 			{@render header()}
 		</header>
 	{:else if title || onClose}
-		<header class={['bs-header', variant === 'modal' && 'bs-header-bordered']}>
+		<header class={['bs-header', variant === 'modal' && 'bs-header-bordered', compactTitle && 'bs-header-compact']}>
 			<div class="bs-heading-wrap">
 				{#if title}
 					<h2 class={['bs-title', variant === 'docked' && 'bs-title-docked']}>{title}</h2>
@@ -286,6 +289,32 @@
 		border-top: 1px solid var(--sheet-hairline, rgba(27, 35, 38, 0.08));
 		background: var(--sheet-bg, #f6f5f1);
 		flex-shrink: 0;
+	}
+
+	/* Small phones: room for the content */
+	@media (max-height: 640px) {
+		.bs-handle {
+			margin: 6px auto 0;
+		}
+
+		.bs-header {
+			padding: 4px 20px;
+		}
+
+		.bs-header-compact .bs-title {
+			visibility: hidden;
+			height: 0;
+		}
+
+		.bs-body {
+			padding: 8px 20px 12px;
+			gap: 10px;
+		}
+
+		.bs-footer {
+			gap: 2px;
+			padding: 8px 20px;
+		}
 	}
 
 	@media (min-width: 640px) {

@@ -81,7 +81,7 @@ describe('dangerous misreads (OCR texts from the label benchmark)', () => {
     ['4.2 -> 42 with the fat read correctly', 'je 100 g\nEnergie 725 kcal\nFett 71,4 g\nKohlenhydrate 42 g\ndavon Zucker 4,1 g', none],
     ['5.3 -> 53: decimal point lost everywhere, no energy', 'Durchschnittliche Nährwerte je 100g\nEnergie Sas BAW / 56 ke\nKohlenhydrate = 53\n- davon Zucker — 45', { khSupport: undefined }],
     ['5.3 -> 53 with the energy read', 'je 100g\nEnergie 234 kJ / 56 kcal\nKohlenhydrate 53 g\ndavon Zucker 45 g', none],
-    ['64 -> 8.8: columns taken for serving first', 'Nährwerte je je Stück %*\n100g 13,89 je Stick\nKohlenhydrate (g) 64,0 8,8 3\ndavon Zucker () 35,8 4,9 5', none],
+    ['64 -> 8.8: columns taken for serving first', 'Nährwerte je je Stück %*\n100g 13,89 je Stick\nKohlenhydrate (g) 64,0 8,8 3\ndavon Zucker () 35,8 4,9 5', { khPer100g: 64 }],
     ['60 -> 30: serving column first, size unknown', ') ns Portionen pro Packung: 1 Portionsgrösse. SOG ?\n> 7; Nährwertinformation /1009 150 9 (%*)\nKohlenhydrate 60 9 30 g (12%)', none],
     ['57.5 -> 86: less than its sugar', 'währwerle je100g 8 tion Wr Den\nKohlenhydrate | (g) os | 86 -\n= davon Zucker | (g) | 96,3 | Yun', none],
     ['17 -> 7: nothing supports the value', 'Energie [921 7214 kcal 138 KJ/8,8 kcal]\n[Kohlenhydrate 7g 0,79\ndavon Zucker 059 <05', { khSupport: undefined }],
@@ -100,6 +100,21 @@ describe('dangerous misreads (OCR texts from the label benchmark)', () => {
     expect(parseNutritionText(label).khPer100g).toBeDefined();
     expect(parseNutritionText(label).khSupport).toBe(khSupport);
   });
+});
+
+describe('any reference unit', () => {
+  it.each<LabelCase>([
+    ['half a pizza', 'Nährwerte je 1/2 Pizza (175 g)\nKohlenhydrate 47,3 g', { khPer100g: 27, khPerServing: 47.3, servingGrams: 175 }],
+    ['bag', 'Nährwerte pro Beutel (40 g)\nKohlenhydrate 26 g', { khPer100g: 65, khPerServing: 26 }],
+    ['bag in the value line', 'Kohlenhydrate pro Beutel (40 g) 26 g', { khPer100g: 65 }],
+    ['cup', 'je Tasse (200 ml)\nKohlenhydrate 18 g', { khPer100g: 9, isLiquid: true }],
+    ['plate', 'pro Teller (ca. 300 g)\nKohlenhydrate 45 g', { khPer100g: 15 }],
+    ['two words', 'je zubereitetem Brötchen (60 g)\nKohlenhydrate 30 g', { khPer100g: 50 }],
+    ['100 g first', 'je 100 g | je Beutel (40 g)\nKohlenhydrate 65 g 26 g', { khPer100g: 65, khPerServing: 26 }],
+    ['100 g second', 'je Beutel (40 g) | je 100 g\nKohlenhydrate 26 g 65 g', { khPer100g: 65, khPerServing: 26 }],
+    ['size unknown', 'je Teller\nKohlenhydrate 45 g', { khPer100g: undefined, khPerServing: 45 }],
+    ['the energy balance does not prove the basis', 'je Tasse\nEnergie 394 kcal\nFett 12,5 g\nKohlenhydrate 58,4 g\nBallaststoffe 6,2 g\nEiweiß 9,0 g', none],
+  ])('%s', (_name, label, expected) => expectLabel(label, expected));
 });
 
 describe('columns with different bases', () => {
@@ -165,7 +180,7 @@ describe('damaged numbers', () => {
   });
 
   it.each<[string, number]>([
-    ['58,4 g', 58.4], ['58.4g', 58.4], ['5O,5 q', 50.5], ['l2,5 g', 12.5], ['60 9', 60], ['87.0 9 OV', 87], ['<0,5 g', 0.5], ['< 0.5g', 0.5],
+    ['58,4 g', 58.4], ['58.4g', 58.4], ['3,09', 3], ['56,88', 56.8], ['56,88 g', 56.9], ['5O,5 q', 50.5], ['l2,5 g', 12.5], ['60 9', 60], ['87.0 9 OV', 87], ['<0,5 g', 0.5], ['< 0.5g', 0.5],
     ['| 52,0 g |', 52], ['|52,0 g|', 52], ['........ 7,1 g', 7.1], ['.......7,1g', 7.1], ['0 g', 0], ['0,125 g', 0.1], ['(g) 64,0', 64], ['58,4 g*', 58.4],
   ])('reads "%s" as %s', (value, kh) => {
     expectLabel(`Nährwerte pro 100 g\nKohlenhydrate ${value}`, { khPer100g: kh });

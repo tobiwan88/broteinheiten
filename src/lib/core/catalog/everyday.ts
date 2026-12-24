@@ -1,130 +1,73 @@
 import type { FoodItem } from '../../types/index.ts';
+import { EVERYDAY_FOODS, type EverydayFood } from './everydayFoods.ts';
 import { normalizeSearchText } from './fuzzy.ts';
 
-/**
- * What people usually mean by a common word, best match first. Foods are given by the id of a
- * curated food or the exact name of a BLS entry. Official names alone would put "Reis Mehl" next
- * to boiled rice and find no "Spaghetti" at all.
- */
-const EVERYDAY: readonly {
-	terms: string;
-	foods: readonly string[];
-	/** For people who weigh before cooking and search "Nudeln roh" */
-	raw?: readonly string[];
-}[] = [
-	{
-		terms:
-			'Nudel, Nudeln, Pasta, Spaghetti, Penne, Fusilli, Makkaroni, Tagliatelle, Teigwaren, noodle, noodles, macaroni, макароны, паста, спагетти, лапша, вермишель',
-		foods: ['nudeln', 'Teigwaren eifrei, gekocht', 'Eierteigwaren gekocht', 'Vollkornteigwaren eifrei, gekocht'],
-		raw: ['Teigwaren eifrei, roh', 'Eierteigwaren roh'],
-	},
-	{
-		terms: 'Vollkornnudeln, Vollkornpasta, Vollkornspaghetti, wholemeal pasta, whole wheat pasta',
-		foods: ['Vollkornteigwaren eifrei, gekocht', 'Vollkorneierteigwaren gekocht'],
-		raw: ['Vollkornteigwaren eifrei, roh'],
-	},
-	{
-		terms: 'Reis, Basmati, Basmatireis, Jasminreis, Langkornreis, rice, basmati rice, рис',
-		foods: ['reis', 'Reis poliert, gekocht', 'Reis parboiled, poliert, gekocht', 'Reis unpoliert, gekocht'],
-		raw: ['Reis poliert, roh', 'Reis parboiled, poliert, roh', 'Reis unpoliert, roh'],
-	},
-	{
-		terms: 'Vollkornreis, Naturreis, brown rice, бурый рис',
-		foods: ['Reis unpoliert, gekocht'],
-		raw: ['Reis unpoliert, roh'],
-	},
-	{
-		terms: 'Linse, Linsen, rote Linsen, lentil, lentils, чечевица',
-		foods: ['Linse reif, gekocht', 'Linse rot, reif, gekocht', 'Linse reif, Konserve, abgetropft'],
-		raw: ['Linse reif', 'Linse rot reif'],
-	},
-	{
-		terms: 'Kartoffel, Kartoffeln, Salzkartoffeln, Pellkartoffeln, potato, potatoes, картофель, картошка',
-		foods: ['kartoffel', 'Salzkartoffeln (Kartoffeln mit Salz gekocht)', 'Kartoffel geschält, gekocht', 'bratkartoffeln'],
-		raw: ['Kartoffel geschält, roh'],
-	},
-	{
-		terms: 'Süßkartoffel, Süßkartoffeln, Batate, sweet potato, sweet potatoes, батат',
-		foods: ['Batate/Süßkartoffel, gekocht', 'Batate/Süßkartoffel, gebacken'],
-		raw: ['Batate/Süßkartoffel, roh'],
-	},
-	{ terms: 'Brot, Brote, bread, хлеб', foods: ['scheibe-brot', 'Vollkornbrot', 'Roggenmischbrot', 'Weizenmischbrot'] },
-	{
-		terms: 'Toast, Toastbrot, тост',
-		foods: ['Weizentoastbrot/Buttertoastbrot', 'Weizentoastbrot/Buttertoastbrot, getoastet', 'Weizenvollkorntoastbrot'],
-	},
-	{ terms: 'Brötchen, Semmel, Weckle, Schrippe, bread roll, roll, rolls, булочка', foods: ['broetchen'] },
-	{ terms: 'Pizza, пицца', foods: ['pizza'] },
-	{ terms: 'Pommes, fries, french fries, картошка фри', foods: ['pommes'] },
-	{
-		terms: 'Haferflocken, oats, oat flakes, овсяные хлопья',
-		foods: ['muesli', 'Hafer Flocken', 'Hafer Flocken, gekocht'],
-	},
-	{
-		terms: 'Haferbrei, Porridge, oatmeal, овсянка, овсяная каша',
-		foods: ['kasha', 'Hafer Flocken, gekocht', 'Haferflockenbrei gesüßt, mit Butter und Ei'],
-	},
-	{ terms: 'каша', foods: ['kasha', 'Hafer Flocken, gekocht', 'Hirse gekocht', 'Buchweizen gekocht'] },
-	{ terms: 'Couscous, кускус', foods: ['Couscous (Hartweizen) gekocht'], raw: ['Couscous (Hartweizen) roh'] },
-	{ terms: 'Bulgur, булгур', foods: ['Bulgur (Hartweizen) gekocht'], raw: ['Bulgur (Hartweizen) roh'] },
-	{ terms: 'Quinoa, киноа', foods: ['Quinoa weiß, gekocht', 'Quinoa tricolore, gekocht'], raw: ['Quinoa weiß, roh'] },
-	{ terms: 'Hirse, millet, пшено', foods: ['Hirse gekocht'], raw: ['Hirse roh'] },
-	{
-		terms: 'Buchweizen, buckwheat, гречка, гречневая каша',
-		foods: ['gretschka', 'Buchweizen gekocht', 'Buchweizen Grütze, gekocht'],
-		raw: ['Buchweizen roh'],
-	},
-	{ terms: 'Graupen, Perlgraupen, pearl barley, перловка', foods: ['Gerste Graupen, gekocht'], raw: ['Gerste Graupen'] },
-	{ terms: 'Grießbrei, Grieß, semolina, манка, манная каша', foods: ['Grießbrei einfach, gesüßt'] },
-	{ terms: 'Polenta, полента', foods: ['Polenta (Maisgrieß mit Wasser, Fett und Salz) gekocht'] },
-	{ terms: 'Gnocchi, ньокки', foods: ['Gnocchi gekocht'] },
-	{
-		terms: 'Bohne, Bohnen, beans, фасоль',
-		foods: ['Kidneybohne reif, gekocht', 'Gartenbohne reif, gekocht', 'Bohne grün, gekocht'],
-		raw: ['Kidneybohne reif', 'Gartenbohne reif'],
-	},
-	{ terms: 'grüne Bohnen, green beans', foods: ['Bohne grün, gekocht'] },
-	{ terms: 'weiße Bohnen, white beans', foods: ['Gartenbohne reif, gekocht'] },
-	{ terms: 'Kidneybohnen, kidney beans', foods: ['Kidneybohne reif, gekocht', 'Kidneybohne reif, Konserve, abgetropft'] },
-	{
-		terms: 'Kichererbse, Kichererbsen, chickpea, chickpeas, нут',
-		foods: ['Kichererbse reif, gekocht', 'Kichererbse reif, Konserve, abgetropft'],
-		raw: ['Kichererbse reif'],
-	},
-	{ terms: 'Erbse, Erbsen, peas, горох, горошек', foods: ['Erbse grün, gekocht', 'Erbse reif, gekocht'] },
-	{
-		terms: 'Mais, Zuckermais, Maiskolben, corn, sweetcorn, кукуруза',
-		foods: ['Zuckermais gekocht', 'Zuckermais Konserve, abgetropft'],
-	},
-	{ terms: 'Karotte, Karotten, Möhre, Möhren, carrot, carrots, морковь', foods: ['karotte', 'Karotte/Möhre, gekocht'] },
-	{ terms: 'Joghurt, yogurt, yoghurt, йогурт', foods: ['joghurt'] },
-	{ terms: 'Hähnchen, Hühnchen, chicken, курица', foods: ['Hähnchen Brustfilet, gegrillt', 'Grillhähnchen'] },
-	{ terms: 'Lachs, salmon, лосось', foods: ['Lachs gebraten ohne Fett (Pfanne)', 'Lachs geräuchert (Räucherlachs)'] },
-	{ terms: 'Mehl, flour, мука', foods: ['Weizen Mehl, Type 405'] },
-	{ terms: 'Zucker, sugar, сахар', foods: ['Zucker weiß (Raffinadezucker/Weißzucker)'] },
-];
-
 const BY_TERM = new Map(
-	EVERYDAY.flatMap((entry) =>
+	EVERYDAY_FOODS.flatMap((entry) =>
 		entry.terms.split(',').map((term) => [normalizeSearchText(term), entry] as const)
 	)
 );
 
+/** Below this, a beginning such as "Was" fits too many words. */
+const MIN_PREFIX = 4;
+
+/** The shortest term that begins with what has been typed so far: "Haferm" is "Hafermilch". */
+function findByPrefix(text: string): EverydayFood | undefined {
+	if (text.length < MIN_PREFIX) return undefined;
+	let best: string | undefined;
+	for (const term of BY_TERM.keys()) {
+		if (term.startsWith(text) && (best === undefined || term.length < best.length)) best = term;
+	}
+	return best === undefined ? undefined : BY_TERM.get(best);
+}
+
 const RAW_WORD =
 	/(?:^|\s)(?:rohe?[rs]?|trocken\p{L}*|getrocknet\p{L}*|ungekocht\p{L}*|raw|dry|dried|uncooked|сыр\p{L}*|сух\p{L}*)(?=\s|$)/gu;
 
+/** A usual food; `variantId` is null when the word fits several of its variants. */
+export interface EverydayHit {
+	/** Id of a curated food or name of a BLS entry */
+	key: string;
+	variantId?: string | null;
+}
+
 export interface EverydaySearch {
-	/** Ids or names of the usual foods for this query, best first */
-	foods: readonly string[];
+	/** The usual foods for this query, best first */
+	foods: readonly EverydayHit[];
+	/** The query is only the beginning of the word */
+	isPrefix: boolean;
 	wantsRaw: boolean;
+}
+
+function readHit(reference: string): EverydayHit {
+	const [key = '', variant] = reference.split('#');
+	return variant === undefined ? { key } : { key, variantId: variant === '?' ? null : variant };
 }
 
 export function readEverydaySearch(query: string): EverydaySearch {
 	const text = normalizeSearchText(query);
 	const term = text.replace(RAW_WORD, ' ').trim();
-	const wantsRaw = term !== text;
-	const entry = BY_TERM.get(term);
-	return { foods: (wantsRaw ? entry?.raw : entry?.foods) ?? [], wantsRaw };
+	const isDriedFood = BY_TERM.has(text);
+	const wantsRaw = !isDriedFood && term !== text;
+	const exact = BY_TERM.get(isDriedFood ? text : term);
+	const entry = exact ?? (wantsRaw ? undefined : findByPrefix(term));
+	return {
+		foods: ((wantsRaw ? entry?.raw : entry?.foods) ?? []).map(readHit),
+		isPrefix: exact === undefined,
+		wantsRaw,
+	};
+}
+
+/** The variant that a common word within a longer query stands for ("Käsespätzle mit Salat"). */
+export function findEverydayVariant(foodId: string, words: readonly string[]): string | null | undefined {
+	for (let length = Math.min(words.length, 4); length > 0; length -= 1) {
+		for (let start = 0; start + length <= words.length; start += 1) {
+			const entry = BY_TERM.get(words.slice(start, start + length).join(' '));
+			const hit = entry?.foods.map(readHit).find(({ key }) => key === foodId);
+			if (hit?.variantId !== undefined) return hit.variantId;
+		}
+	}
+	return undefined;
 }
 
 /** Only the food itself: "Milchreis mit Banane roh" is a finished dish. */

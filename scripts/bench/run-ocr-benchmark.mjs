@@ -1,7 +1,8 @@
 // OCR benchmark over OFF labels (.cache/off-bench/manifest.json). Runs the real production path in
 // Chrome: runOcr() from src/lib/core/ml/ocr.ts with canvas preprocessing, retries and plausibility
 // checks. Run `npm run bench:ocr:fetch` first, then `npm run bench:ocr` (`--smoke` for one image,
-// `--workers=8` for the number of parallel pages, `--save-baseline` to compare later runs with).
+// `--workers=8` for the number of parallel pages, `--save-baseline` to compare later runs with,
+// `--set=holdout` for the labels in .cache/off-bench-holdout/).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,8 @@ import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const benchDir = path.join(rootDir, '.cache', 'off-bench');
+const setName = process.argv.find((a) => /^--set=[a-z0-9-]+$/.test(a))?.slice('--set='.length);
+const benchDir = path.join(rootDir, '.cache', setName ? `off-bench-${setName}` : 'off-bench');
 const manifestPath = path.join(benchDir, 'manifest.json');
 const smoke = process.argv.includes('--smoke');
 const workersArg = process.argv.find((a) => a.startsWith('--workers='));
@@ -223,7 +225,7 @@ async function main() {
   const report = [
     '# OCR Benchmark (OFF labels, production path in Chrome)', '',
     `- Generated: ${new Date().toISOString()}`,
-    '- Path: runOcr() in src/lib/core/ml/ocr.ts (deu+eng)',
+    '- Path: runOcr() in src/lib/core/ml/ocr.ts',
     '- status: against Open Food Facts; printed: against printed-labels.json where Open Food Facts differs from the pack',
     `- Workers: ${workersCount}`,
     `- Items: ${results.length}`, '', '## Summary', '', '```', ...summaryLines, '```', '',
