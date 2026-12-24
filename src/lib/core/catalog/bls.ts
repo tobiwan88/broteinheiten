@@ -1,17 +1,68 @@
-import type { BlsEntry, FoodCategory, FoodItem, FoodPortion } from '../../types/index.ts';
+import type { BlsEntry, FoodCategory, FoodItem } from '../../types/index.ts';
+import { isRawFood, readEverydaySearch } from './everyday.ts';
 import { normalizeSearchText, scoreFuzzyMatch } from './fuzzy.ts';
+
+/**
+ * Portionsgrößen [Klein, Mittel, Groß] in g bzw. ml. Die Klasse legt der Import je Eintrag fest
+ * (`scripts/import-bls4.mjs`), damit hier kein Name geraten werden muss.
+ */
+export const PORTION_GRAMS = {
+  pinch: [2, 5, 10],
+  spoon: [10, 20, 35],
+  snack: [15, 30, 60],
+  slice: [30, 50, 80],
+  small: [30, 60, 100],
+  ice: [50, 100, 150],
+  cake: [80, 130, 180],
+  fruit: [100, 150, 220],
+  vegetable: [80, 150, 250],
+  dairy: [100, 150, 250],
+  serving: [100, 180, 260],
+  meal: [180, 280, 400],
+  shot: [20, 40, 60],
+  wine: [100, 150, 250],
+  cup: [125, 200, 300],
+  drink: [200, 300, 500],
+} as const;
+
+export type BlsPortionClass = keyof typeof PORTION_GRAMS;
+
+export interface BlsCatalogEntry extends BlsEntry {
+  /** Amtliche englische Bezeichnung. */
+  nameEn?: string;
+  portion?: BlsPortionClass;
+}
+
+/** Nur für Einträge ohne Portionsklasse. */
+const CATEGORY_PORTION: Record<FoodCategory, BlsPortionClass> = {
+  obst: 'fruit',
+  gemuese: 'vegetable',
+  backwaren: 'slice',
+  kuchen: 'cake',
+  suessigkeiten: 'snack',
+  herzhaft: 'serving',
+  auswaerts: 'meal',
+  getraenke: 'drink',
+};
+
+/** Versioniert, weil frühere Kataloge dieselben Codes für andere Lebensmittel verwendeten. */
+const ID_PREFIX = 'bls-v4-';
+
+export function isBlsFoodId(id: string | undefined): boolean {
+  return id !== undefined && id.startsWith(ID_PREFIX);
+}
 
 const BLS_CATALOG_URL = '/data/bls4-catalog.json';
 
-let catalogCache: BlsEntry[] | null = null;
-let loadPromise: Promise<BlsEntry[]> | null = null;
+let catalogCache: BlsCatalogEntry[] | null = null;
+let loadPromise: Promise<BlsCatalogEntry[]> | null = null;
 
 /**
- * Lädt den kompakten BLS-4.0-Hintergrundkatalog lazy (in-memory gecacht, fehlerresistent).
+ * Lädt den vollständigen BLS-4.0-Katalog lazy (in-memory gecacht, fehlerresistent).
  * Bei Netzwerk-/Parse-Fehlern wird ein leeres Array zurückgegeben und ein späterer
  * Neuversuch bleibt möglich.
  */
-export async function loadBlsCatalog(): Promise<BlsEntry[]> {
+export async function loadBlsCatalog(): Promise<BlsCatalogEntry[]> {
   if (catalogCache) return catalogCache;
   if (loadPromise) return loadPromise;
 
@@ -25,7 +76,7 @@ export async function loadBlsCatalog(): Promise<BlsEntry[]> {
         throw new Error('BLS-Katalog hat ein ungültiges Format (kein Array).');
       }
       const valid = data.filter(
-        (item): item is BlsEntry =>
+        (item): item is BlsCatalogEntry =>
           Boolean(item) &&
           typeof item === 'object' &&
           typeof (item as BlsEntry).code === 'string' &&
@@ -45,149 +96,89 @@ export async function loadBlsCatalog(): Promise<BlsEntry[]> {
   return loadPromise;
 }
 
+const RAW_WEIGHT = 0.6;
+const EVERYDAY_SCORE = 300;
+
+/** Reihenfolge nach Alltagsnutzen: übliche Lebensmittel zuerst, Rohware nach Zubereitetem. */
+export function getEverydayRanking(
+  query: string
+): (food: { id?: string; nameDe: string; category: FoodCategory }, score: number) => number {
+  const { foods, wantsRaw } = readEverydaySearch(query);
+  return (food, score) => {
+    const position = foods.findIndex((key) => key === food.id || key === food.nameDe);
+    if (position >= 0) return EVERYDAY_SCORE - position;
+    return !wantsRaw && isRawFood(food) ? score * RAW_WEIGHT : score;
+  };
+}
+
 /**
- * Durchsucht den BLS-4.0-Katalog mit Umlaut- und Tippfehler-Toleranz (Damerau-Levenshtein).
+ * Durchsucht den BLS-4.0-Katalog. Tippfehler werden nur toleriert, wenn es keinen wörtlichen Treffer gibt.
  */
-export function searchBlsCatalog(
-  entries: BlsEntry[],
+export function searchBlsCatalog<T extends BlsCatalogEntry>(
+  entries: T[],
   query: string,
   category: FoodCategory | 'all' = 'all',
-  limit = 30
-): BlsEntry[] {
-  const pool =
-    category === 'all' ? entries : entries.filter((entry) => entry.category === category);
+  limit = 30,
+  translate: (name: string) => string = (name) => name
+): T[] {
+  const pool = category === 'all' ? entries : entries.filter((entry) => entry.category === category);
+  const max = Math.max(0, limit);
+  if (!normalizeSearchText(query)) return pool.slice(0, max);
 
-  const normQuery = normalizeSearchText(query);
-  if (!normQuery) {
-    return pool.slice(0, Math.max(0, limit));
-  }
+  const weigh = getEverydayRanking(query);
 
-  const scored: { entry: BlsEntry; score: number }[] = [];
+  const rank = (typos: boolean) =>
+    pool
+      .map((entry) => {
+        const translated = translate(entry.nameDe);
+        const isExtraName = translated !== entry.nameDe && translated !== entry.nameEn;
+        const aliases = isExtraName ? [...(entry.aliases ?? []), translated] : entry.aliases;
+        return { entry, score: weigh(entry, scoreFuzzyMatch(query, entry.nameDe, aliases, typos, entry.nameEn)) };
+      })
+      .filter(({ score }) => score > 0);
 
-  for (const entry of pool) {
-    const baseScore = scoreFuzzyMatch(query, entry.nameDe, entry.aliases ?? []);
-    if (baseScore <= 0) continue;
+  let hits = rank(false);
+  if (hits.length === 0) hits = rank(true);
 
-    // Slight boost for shorter, cleaner canonical names
-    const score = baseScore + Math.max(0, 12 - Math.floor(entry.nameDe.length / 6));
-    scored.push({ entry, score });
-  }
-
-  scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return a.entry.nameDe.localeCompare(b.entry.nameDe, 'de');
-  });
-
-  return scored.slice(0, Math.max(0, limit)).map((item) => item.entry);
+  return hits
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.entry.nameDe.length - b.entry.nameDe.length ||
+        a.entry.nameDe.localeCompare(b.entry.nameDe, 'de')
+    )
+    .slice(0, max)
+    .map(({ entry }) => entry);
 }
 
-function getDefaultPortions(entry: BlsEntry): FoodPortion[] {
-  const lower = entry.nameDe.toLowerCase();
-
-  if (entry.isLiquid || entry.category === 'getraenke') {
-    return [
-      { label: 'Klein', grams: 200, description: '1 kleines Glas (200 ml)' },
-      { label: 'Mittel', grams: 300, description: '1 normales Glas (300 ml)' },
-      { label: 'Groß', grams: 500, description: '1 großes Glas (500 ml)' },
-    ];
-  }
-
-  // Spreads, jams, honey, sauces, dips, pesto, sugar, ketchup
-  if (
-    /marmelade|konfituere|konfitüre|gelee|honig|nuss-nougat|nutella|erdnussbutter|ahornsirup|ketchup|sauce|soße|mayonnaise|remoulade|pesto|senf|balsamico|zucker|aufstrich/.test(
-      lower
-    )
-  ) {
-    return [
-      { label: 'Klein', grams: 10, description: '1 TL / dünn (10 g)' },
-      { label: 'Mittel', grams: 20, description: '1 EL / 1 Portion (20 g)' },
-      { label: 'Groß', grams: 35, description: 'großzügig (35 g)' },
-    ];
-  }
-
-  switch (entry.category) {
-    case 'obst':
-      return [
-        { label: 'Klein', grams: 100, description: 'kleine Portion / Handvoll' },
-        { label: 'Mittel', grams: 150, description: 'normale Portion (150 g)' },
-        { label: 'Groß', grams: 220, description: 'große Schale (220 g)' },
-      ];
-    case 'gemuese':
-      return [
-        { label: 'Klein', grams: 80, description: 'kleine Beilage (80 g)' },
-        { label: 'Mittel', grams: 150, description: 'normale Beilage (150 g)' },
-        { label: 'Groß', grams: 250, description: 'große Portion (250 g)' },
-      ];
-    case 'backwaren':
-      if (/knaeckebrot|knäckebrot|zwieback/.test(lower)) {
-        return [
-          { label: 'Klein', grams: 15, description: '1 Scheibe (ca. 15 g)' },
-          { label: 'Mittel', grams: 30, description: '2 Scheiben (ca. 30 g)' },
-          { label: 'Groß', grams: 50, description: '3–4 Scheiben (ca. 50 g)' },
-        ];
-      }
-      if (/flocken|muesli|müsli|couscous|bulgur|quinoa|hirse|polenta/.test(lower)) {
-        return [
-          { label: 'Klein', grams: 30, description: '3 EL trocken (30 g)' },
-          { label: 'Mittel', grams: 50, description: 'kleine Schüssel trocken (50 g)' },
-          { label: 'Groß', grams: 80, description: 'große Schüssel trocken (80 g)' },
-        ];
-      }
-      return [
-        { label: 'Klein', grams: 30, description: '1 dünne Scheibe / kl. Stück' },
-        { label: 'Mittel', grams: 50, description: '1 normale Scheibe / Brötchen' },
-        { label: 'Groß', grams: 80, description: '1 dicke Scheibe / gr. Stück' },
-      ];
-    case 'kuchen':
-      return [
-        { label: 'Klein', grams: 80, description: 'kleines Stück (80 g)' },
-        { label: 'Mittel', grams: 130, description: 'normales Stück (130 g)' },
-        { label: 'Groß', grams: 180, description: 'großes Stück (180 g)' },
-      ];
-    case 'suessigkeiten':
-      return [
-        { label: 'Klein', grams: 15, description: 'kleine Portion (15 g)' },
-        { label: 'Mittel', grams: 30, description: 'Handvoll / Riegel (30 g)' },
-        { label: 'Groß', grams: 60, description: 'größere Portion (60 g)' },
-      ];
-    case 'auswaerts':
-      return [
-        { label: 'Klein', grams: 180, description: 'kleine Portion (180 g)' },
-        { label: 'Mittel', grams: 280, description: 'normale Portion (280 g)' },
-        { label: 'Groß', grams: 400, description: 'große Portion (400 g)' },
-      ];
-    case 'herzhaft':
-    default:
-      if (/kaese|käse|schinken|salami|wurst/.test(lower)) {
-        return [
-          { label: 'Klein', grams: 30, description: '1 Scheibe (30 g)' },
-          { label: 'Mittel', grams: 60, description: '2 Scheiben (60 g)' },
-          { label: 'Groß', grams: 100, description: 'große Portion (100 g)' },
-        ];
-      }
-      return [
-        { label: 'Klein', grams: 100, description: 'kleine Portion (100 g)' },
-        { label: 'Mittel', grams: 180, description: 'normale Portion (180 g)' },
-        { label: 'Groß', grams: 260, description: 'große Portion (260 g)' },
-      ];
-  }
+/** Findet den Eintrag zu einer gespeicherten `FoodItem`-ID; IDs älterer Kataloge ergeben `undefined`. */
+export function findBlsEntryById<T extends BlsCatalogEntry>(entries: T[], id: string): T | undefined {
+  if (!isBlsFoodId(id)) return undefined;
+  const code = id.slice(ID_PREFIX.length).toUpperCase();
+  return entries.find((entry) => entry.code === code);
 }
 
 /**
- * Konvertiert einen BLS-4.0-Hintergrundeintrag in ein vollständiges `FoodItem`,
+ * Konvertiert einen BLS-4.0-Eintrag in ein vollständiges `FoodItem`,
  * sodass es direkt in Schritt 3 („So viele BE sind es“) genutzt werden kann.
  */
-export function blsEntryToFoodItem(entry: BlsEntry): FoodItem {
+export function blsEntryToFoodItem(entry: BlsCatalogEntry): FoodItem {
+  const [small, medium, large] = PORTION_GRAMS[entry.portion ?? CATEGORY_PORTION[entry.category]];
   return {
-    id: `bls-${entry.code.toLowerCase()}`,
+    id: `${ID_PREFIX}${entry.code.toLowerCase()}`,
     nameDe: entry.nameDe,
+    nameEn: entry.nameEn,
     aliasesDe: entry.aliases,
     pack: 'de-core',
     category: entry.category,
     khPer100g: entry.khPer100g,
     sugarPer100g: entry.sugarPer100g,
     promptsEn: [],
-    portions: getDefaultPortions(entry),
+    portions: [
+      { label: 'Klein', grams: small },
+      { label: 'Mittel', grams: medium },
+      { label: 'Groß', grams: large },
+    ],
     visionEnabled: false,
     isLiquid: entry.isLiquid,
   };

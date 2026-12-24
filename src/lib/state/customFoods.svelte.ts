@@ -1,65 +1,52 @@
-import type { FoodItem } from '../types/index.ts';
+import { MAX_AMOUNT, parseAmount, type AmountLocale } from '../core/be/amount.ts';
+import { createId } from '../core/id.ts';
+import { isAmount, isText } from '../core/meal/entry.ts';
+import { readList } from '../core/storage.ts';
+import type { AmountUnit, FoodItem } from '../types/index.ts';
+import { PersistedState, type StorageError } from './persisted.svelte.ts';
 
 export const CUSTOM_FOOD_ID_PREFIX = 'custom-';
 export const CUSTOM_FOODS_STORAGE_KEY = 'broteinheiten.customFoods.v1';
 
 const MAX_NAME_LENGTH = 80;
-const MAX_PORTION_GRAMS = 5000;
-const DECIMAL_PATTERN = /^\d+(?:[.,]\d+)?$/;
-
-export interface CustomFoodEntry {
-	id: string;
-	name: string;
-	khPer100g: number;
-	portionGrams: number;
-	createdAt: number;
-}
 
 export interface CustomFoodInput {
 	name: string;
+	/** Carbs per 100 g or 100 ml, depending on `unit` */
 	khPer100g: number;
+	/** Own default portion in `unit` */
 	portionGrams: number;
+	/** Defaults to 'g' */
+	unit?: AmountUnit;
 }
 
-const hasBrowser = (): boolean => typeof window !== 'undefined';
-
-function round1(value: number): number {
-	return Math.round(value * 10) / 10;
+export interface CustomFoodEntry extends CustomFoodInput {
+	id: string;
+	unit: AmountUnit;
+	createdAt: number;
 }
 
-export function isCustomFoodId(id: string): boolean {
-	return id.startsWith(CUSTOM_FOOD_ID_PREFIX);
+export function isCustomFoodId(id: string | undefined): boolean {
+	return id !== undefined && id.startsWith(CUSTOM_FOOD_ID_PREFIX);
 }
 
-export function parseCarbsInput(raw: string): number | null {
-	const cleaned = raw.trim();
-	if (!cleaned || !DECIMAL_PATTERN.test(cleaned)) return null;
-	const num = Number(cleaned.replace(',', '.'));
-	if (!Number.isFinite(num) || num < 0 || num > 100) return null;
-	return round1(num);
+export function parseCarbsInput(raw: string, locale?: AmountLocale): number | null {
+	return parseAmount(raw, { locale, max: 100 });
 }
 
-export function parsePortionInput(raw: string): number | null {
-	const cleaned = raw.trim();
-	if (!cleaned || !DECIMAL_PATTERN.test(cleaned)) return null;
-	// "1.000" means a thousand to the writer, not one gram.
-	if (/[.,]\d{3}$/.test(cleaned)) return null;
-	const num = Number(cleaned.replace(',', '.'));
-	if (!Number.isFinite(num) || num <= 0 || num > MAX_PORTION_GRAMS) return null;
-	const rounded = Math.round(num);
-	if (rounded < 1 || rounded > MAX_PORTION_GRAMS) return null;
-	return rounded;
+export function parsePortionInput(raw: string, locale?: AmountLocale): number | null {
+	return parseAmount(raw, { locale, min: 1, max: MAX_AMOUNT });
 }
 
 export function customFoodToFoodItem(entry: CustomFoodEntry): FoodItem {
-	const mittel = Math.max(1, Math.round(entry.portionGrams));
+	const mittel = entry.portionGrams;
 	const klein = Math.max(1, Math.round(mittel * 0.5));
-	const gross = Math.max(mittel + 1, Math.round(mittel * 1.5));
+	const gross = Math.max(Math.ceil(mittel) + 1, Math.round(mittel * 1.5));
 	return {
 		id: entry.id,
 		nameDe: entry.name,
 		pack: 'de-core',
-		category: 'herzhaft',
+		category: entry.unit === 'ml' ? 'getraenke' : 'herzhaft',
 		khPer100g: entry.khPer100g,
 		promptsEn: [],
 		portions: [
@@ -68,122 +55,84 @@ export function customFoodToFoodItem(entry: CustomFoodEntry): FoodItem {
 			{ label: 'Groß', grams: gross },
 		],
 		visionEnabled: false,
+		isLiquid: entry.unit === 'ml',
 	};
 }
 
-function isValidCustomFoodEntry(value: unknown): value is CustomFoodEntry {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-	const entry = value as Record<string, unknown>;
-	return (
-		typeof entry.id === 'string' &&
-		isCustomFoodId(entry.id) &&
-		entry.id.length > CUSTOM_FOOD_ID_PREFIX.length &&
-		typeof entry.name === 'string' &&
-		entry.name.trim().length > 0 &&
-		typeof entry.khPer100g === 'number' &&
-		Number.isFinite(entry.khPer100g) &&
-		entry.khPer100g >= 0 &&
-		entry.khPer100g <= 100 &&
-		typeof entry.portionGrams === 'number' &&
-		Number.isFinite(entry.portionGrams) &&
-		entry.portionGrams >= 1 &&
-		entry.portionGrams <= MAX_PORTION_GRAMS &&
-		typeof entry.createdAt === 'number' &&
-		Number.isFinite(entry.createdAt)
-	);
-}
-
-function normalizeLoadedEntries(rawList: unknown[]): CustomFoodEntry[] {
-	const sorted = rawList
-		.filter(isValidCustomFoodEntry)
-		.map((entry) => ({
-			id: entry.id,
-			name: entry.name.trim().slice(0, MAX_NAME_LENGTH),
-			khPer100g: round1(entry.khPer100g),
-			portionGrams: Math.round(entry.portionGrams),
-			createdAt: entry.createdAt,
-		}))
-		.sort((a, b) => b.createdAt - a.createdAt);
-
-	const seen: Record<string, true> = Object.create(null);
-	const deduped: CustomFoodEntry[] = [];
-	for (const entry of sorted) {
-		if (seen[entry.id]) continue;
-		seen[entry.id] = true;
-		deduped.push(entry);
+/** Validates stored and new entries alike. Entries from before `unit` existed are in grams. */
+function readCustomFood(raw: unknown): CustomFoodEntry | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const { id, name, khPer100g, portionGrams, unit, createdAt } = raw as Record<string, unknown>;
+	if (
+		!isText(id) ||
+		!isCustomFoodId(id) ||
+		id === CUSTOM_FOOD_ID_PREFIX ||
+		!isText(name) ||
+		!isAmount(khPer100g) ||
+		khPer100g > 100 ||
+		!isAmount(portionGrams) ||
+		portionGrams < 1 ||
+		portionGrams > MAX_AMOUNT ||
+		!isAmount(createdAt)
+	) {
+		return null;
 	}
-	return deduped;
-}
-
-function readStoredCustomFoods(): CustomFoodEntry[] {
-	if (!hasBrowser()) return [];
-	try {
-		const raw = window.localStorage.getItem(CUSTOM_FOODS_STORAGE_KEY);
-		if (!raw) return [];
-		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		return normalizeLoadedEntries(parsed);
-	} catch {
-		// Ignore Safari private mode / corrupt storage errors
-		return [];
-	}
-}
-
-function writeStorage(entries: CustomFoodEntry[]): boolean {
-	try {
-		window.localStorage.setItem(CUSTOM_FOODS_STORAGE_KEY, JSON.stringify(entries));
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function createCustomFoodId(): string {
-	return `${CUSTOM_FOOD_ID_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+	return {
+		id,
+		name: name.trim().slice(0, MAX_NAME_LENGTH),
+		khPer100g,
+		portionGrams,
+		unit: unit === 'ml' ? 'ml' : 'g',
+		createdAt,
+	};
 }
 
 export class CustomFoodsStore {
-	entries = $state<CustomFoodEntry[]>(readStoredCustomFoods());
+	#state = new PersistedState<CustomFoodEntry[]>({
+		key: CUSTOM_FOODS_STORAGE_KEY,
+		empty: [],
+		read: (data) => {
+			const { value, complete } = readList(data, readCustomFood);
+			return { value: value.sort((a, b) => b.createdAt - a.createdAt), complete };
+		},
+	});
 
-	sync(key: string | null) {
-		if (key === null || key === CUSTOM_FOODS_STORAGE_KEY) this.entries = readStoredCustomFoods();
+	get entries(): CustomFoodEntry[] {
+		return this.#state.current;
+	}
+	get persistError(): StorageError | null {
+		return this.#state.error;
+	}
+
+	sync(key: string | null): void {
+		this.#state.sync(key);
 	}
 
 	add(input: CustomFoodInput): CustomFoodEntry | null {
-		const name = input.name.trim().slice(0, MAX_NAME_LENGTH);
-		if (!name) return null;
-		if (!Number.isFinite(input.khPer100g) || input.khPer100g < 0 || input.khPer100g > 100) {
-			return null;
-		}
-		if (
-			!Number.isFinite(input.portionGrams) ||
-			input.portionGrams <= 0 ||
-			input.portionGrams > MAX_PORTION_GRAMS
-		) {
-			return null;
-		}
-		const portionGrams = Math.round(input.portionGrams);
-		if (portionGrams < 1 || portionGrams > MAX_PORTION_GRAMS) return null;
+		const created = readCustomFood({ ...input, id: createId('custom'), createdAt: Date.now() });
+		if (!created) return null;
+		return this.#state.update((entries) => [created, ...entries]) ? created : null;
+	}
 
-		const created: CustomFoodEntry = {
-			id: createCustomFoodId(),
-			name,
-			khPer100g: round1(input.khPer100g),
-			portionGrams,
-			createdAt: Date.now(),
-		};
-
-		const next = [created, ...this.entries];
-		if (!writeStorage(next)) return null;
-		this.entries = next;
-		return created;
+	/** Changes a food. Meals keep the values they were logged with. */
+	update(id: string, input: CustomFoodInput): CustomFoodEntry | null {
+		let updated: CustomFoodEntry | null = null;
+		const saved = this.#state.update((entries) => {
+			const existing = entries.find((entry) => entry.id === id);
+			const next = existing && readCustomFood({ ...existing, ...input, unit: input.unit ?? existing.unit });
+			if (!next) return entries;
+			updated = next;
+			return entries.map((entry) => (entry.id === id ? next : entry));
+		});
+		return saved ? updated : null;
 	}
 
 	remove(id: string): boolean {
-		const next = this.entries.filter((entry) => entry.id !== id);
-		if (!writeStorage(next)) return false;
-		this.entries = next;
-		return true;
+		return this.#state.update((entries) =>
+			entries.some((entry) => entry.id === id)
+				? entries.filter((entry) => entry.id !== id)
+				: entries
+		);
 	}
 }
 

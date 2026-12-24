@@ -14,14 +14,7 @@ const CACHE_CONTROL = 'public, s-maxage=86400, stale-while-revalidate=604800';
 export const GET: RequestHandler = async ({ params, fetch }) => {
 	const code = (params.code ?? '').trim();
 	if (!BARCODE_PATTERN.test(code)) {
-		return json(
-			{
-				barcode: code,
-				source: 'error',
-				error: 'Ungültiger Barcode (erwartet 8–14 Ziffern).',
-			},
-			{ status: 400 }
-		);
+		return json({ barcode: code, source: 'error' }, { status: 400 });
 	}
 
 	const controller = new AbortController();
@@ -51,14 +44,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 		}
 
 		if (!response.ok) {
-			return json(
-				{
-					barcode: code,
-					source: 'error',
-					error: `Open Food Facts HTTP ${response.status}`,
-				},
-				{ status: 502 }
-			);
+			return json({ barcode: code, source: 'error' }, { status: 502 });
 		}
 
 		const data = (await response.json()) as OffApiResponse;
@@ -75,18 +61,7 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
 		});
 	} catch (err) {
 		const isAbort = err instanceof Error && err.name === 'AbortError';
-		return json(
-			{
-				barcode: code,
-				source: 'error',
-				error: isAbort
-					? 'Zeitüberschreitung bei Open Food Facts (5 s).'
-					: err instanceof Error
-						? err.message
-						: 'Unbekannter Fehler bei der Barcode-Abfrage.',
-			},
-			{ status: isAbort ? 504 : 502 }
-		);
+		return json({ barcode: code, source: 'error' }, { status: isAbort ? 504 : 502 });
 	} finally {
 		globalThis.clearTimeout(timer);
 	}

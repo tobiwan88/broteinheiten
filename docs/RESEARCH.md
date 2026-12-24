@@ -4,6 +4,14 @@
 > **Stand der Recherche:** 2025/2026 (inkl. iOS 26 / Safari 26, Tesseract.js v7, Transformers.js v3/v4, PP-OCRv5 mobile, MobileCLIP2-S0, `zxing-wasm` v3).  
 > **Methodischer Hinweis:** Paketversionen, Dateigrößen, API-Tarife und Bug-Referenzen stammen direkt aus den verlinkten Quellen. Apple nennt keine offiziellen Jetsam-Tab-Limits; iPhone-RAM-/Latenz-Schätzwerte sind empirische Praxis-Richtwerte und müssen auf echten iPhones über die Benchmark-Checkliste (Abschnitt 7) verifiziert werden.
 
+> [!NOTE]
+> **Umgesetzter Stand (Dez. 2026), hat Vorrang vor den Recherche-Abschnitten:**
+> - **Vision:** nur MobileCLIP2-S0 **FP32**. INT8 und der A/B-Umschalter sind entfernt (~12× langsamer auf der CPU).
+> - **Threads:** `numThreads = 1` auf **allen** Plattformen, kein `SharedArrayBuffer`, kein COOP/COEP. WebGPU bleibt ein Versuchsschalter im Labor.
+> - **Offline:** App-Shell-Service-Worker in `src/service-worker/`; ORT, ZXing und Tesseract (deu/eng/rus) self-hosted. Nur das Vision-Modell kommt von HuggingFace und liegt danach in OPFS (Fallback: Cache API). Kompletter Offline-Download: ~70 MB.
+> - **Lebensmittelsuche:** vollständiger Import des BLS 4.0 (7.140 Einträge, `npm run import:bls4`).
+> - **Nicht umgesetzt:** PP-OCRv5, Cloud-Vision (Option B), YOLO-Auto-Cropper.
+
 ---
 
 ## Executive Summary
@@ -12,10 +20,10 @@ Die Forschung zeigt klar: Eine zuverlässige, schnelle und offlinefähige Erkenn
 
 1. **Strikte iOS-WASM-Stabilität:** Standard-Backend ist **single-threaded `wasm`** (`numThreads = 1`, `simd = true`, `proxy = false`) in **einem dedizierten Web Worker** — ohne `SharedArrayBuffer`, ohne COOP/COEP-Zwang und ohne JSEP. **WebGPU** nur als optionales Opt-in-/A/B-Experiment ab **iOS 26 / Safari 26**.
 2. **Kompakte Spezial-Pipeline statt VLM:** Barcode-Express-Spur (`zxing-wasm` + Open Food Facts) → ultraleichte Canvas-Heuristik → **`tesseract.js` v7** (`deu+eng`, `tessdata_fast`) für Etiketten **oder** **MobileCLIP2-S0 Vision** mit **vorab beim Build berechneten Text-Embeddings** für lose Lebensmittel. Kleine VLMs (SmolVLM, Moondream2, Florence-2) scheiden auf iOS Safari für v1 aus.
-3. **Bewusster A/B-Toggle bei MobileCLIP2-S0 (INT8 vs. FP32):** Ein wichtiger **Live-Befund** aus dem HuggingFace-Repo `felixhrdyn/mobileclip2-s0-onnx` zeigt einen drastischen Trade-off auf der CPU:
+3. **MobileCLIP2-S0 als FP32 statt INT8:** Ein wichtiger **Live-Befund** aus dem HuggingFace-Repo `felixhrdyn/mobileclip2-s0-onnx` zeigt einen drastischen Trade-off auf der CPU:
    - **`vision_model_quantized.onnx` (INT8):** nur **11,3 MB** Download, aber **~1.393 ms** CPU-Latenz (Dynamic-INT8-Overhead auf den Depthwise-Convolutions des FastViT-Backbones).
    - **`vision_model.onnx` (FP32):** **43,4 MB** Download, aber nur **~112 ms** CPU-Latenz (~12× schneller auf CPU!).
-   - **Konsequenz:** Beide Varianten im Prototyp per **A/B-Toggle** testbar machen — mit ~55 MB Gesamtdownload passt auch die schnelle FP32-Variante problemlos ins 100–150 MB Budget!
+   - **Konsequenz:** Nur FP32 ausliefern. Der größere Download passt ins 100–150-MB-Budget.
 
 ```mermaid
 flowchart TD
@@ -23,7 +31,7 @@ flowchart TD
     B -->|"EAN gefunden"| C["Express-Spur: Open Food Facts API v2"]
     B -->|"Kein Barcode"| D["Stufe 1: Canvas-Heuristik (~10–30 ms)"]
     D -->|"Label-Score >= 0,70"| E["OCR: Tesseract.js v7 (A/B: PP-OCRv5 mobile)"]
-    D -->|"Objekt-Score <= 0,30"| F["Food Zero-Shot: MobileCLIP2-S0 Vision (INT8/FP32)"]
+    D -->|"Objekt-Score <= 0,30"| F["Food Zero-Shot: MobileCLIP2-S0 Vision (FP32)"]
     D -->|"Grauzone 0,30–0,70"| G["Stufe 2: 2-Anchor-Check (selbes Embedding, 0 MB extra)"]
     G -->|"Label-Anchor"| E
     G -->|"Objekt-Anchor"| F
@@ -90,14 +98,10 @@ Jeder Safari-Tab und jede Home-Screen-PWA läuft in einem isolierten `com.apple.
 ```ts
 import * as ort from 'onnxruntime-web';
 
-const isIOS =
-  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-// 1. Threading: Auf iOS zwingend Single-Thread!
+// 1. Threading: überall Single-Thread, auf iOS zwingend.
 //    Vermeidet SharedArrayBuffer, COOP/COEP-Pflicht (credentialless fehlt in Safari)
 //    und Pthread-OOM-Crashes in WebKit.
-ort.env.wasm.numThreads = isIOS ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
+ort.env.wasm.numThreads = 1;
 
 // 2. SIMD: Ab iOS 16.4+ stabil & deutlich schneller als scalar.
 ort.env.wasm.simd = true;
@@ -112,11 +116,7 @@ ort.env.wasm.wasmPaths = '/ort/';
 // 5. Execution Provider: Default = 'wasm'; 'webgpu' nur als A/B-Opt-in ab iOS 26!
 const executionProviders: ort.InferenceSession.ExecutionProviderConfig[] = ['wasm'];
 
-const session = await ort.InferenceSession.create(modelBuffer, {
-  executionProviders,
-  graphOptimizationLevel: 'all',
-  enableCpuMemArena: !isIOS, // Speicherspitzen auf iOS reduzieren
-});
+const session = await ort.InferenceSession.create(modelBuffer, { executionProviders });
 
 // 6. Explizite Speicherfreigabe nach Benutzung / Modellwechsel:
 //    - Nach jedem Run: tensor.dispose()
@@ -179,7 +179,7 @@ Herausforderung im deutschsprachigen Alltag: **lose Einzelstücke** wie *Apfel, 
 | **`juan1211/pratos-convnext-tiny-food101`** | Classifier (Food-101, 87,3 % Top-1) | FP32: ~107 MB<br>**INT8: ~33 MB** | Transformers.js / ORT (WASM) | ~200–600 ms *(gesch. iPhone)* | **Begrenzt.** Food-101 deckt US-/Restaurant-Gerichte ab (`pizza`, `hamburger`, `donuts`), **keine** losen Stücke wie Apfel, Mandarine, Praline, Stück Schokolade oder Brötchen |
 | **`onnx-community/swin-finetuned-food101-ONNX`** | Classifier (Food-101) | FP32: 352 MB · FP16: 177 MB<br>INT8: 93,3 MB · Q4: 60,4 MB · BNB4: 55 MB | Transformers.js (WASM/WebGPU) | ~400–1200 ms *(gesch. iPhone)* | Größer als ConvNeXt-Tiny mit demselben Food-101-Problem |
 | **`Xenova/vit-base-patch16-224`** | Classifier (ImageNet-1k) | FP32: ~330–340 MB · INT8: ~84 MB | Transformers.js (WASM) | ~300–900 ms *(gesch. iPhone)* | Zu groß für ImageNet-1k-Limitierung |
-| **`felixhrdyn/mobileclip2-s0-onnx` (INT8 Vision)** | **Zero-Shot Vision-Language** (FastViT, 512-dim, 71,5 % ImageNet-1k Zero-Shot Top-1) | **Vision INT8: 11,3 MB** *(Text INT8 61,3 MB nur Build-Time!)* | `onnxruntime-web` (WASM) | **~1.393 ms CPU** *(Live-Benchmark!)* wegen Depthwise-Conv-INT8-Overhead | **Sehr stark** bei Genauigkeit & Flexibilität, aber **überraschend langsam auf CPU**! → Nur per **A/B-Toggle** gegen FP32 testen |
+| **`felixhrdyn/mobileclip2-s0-onnx` (INT8 Vision)** | **Zero-Shot Vision-Language** (FastViT, 512-dim, 71,5 % ImageNet-1k Zero-Shot Top-1) | **Vision INT8: 11,3 MB** *(Text INT8 61,3 MB nur Build-Time!)* | `onnxruntime-web` (WASM) | **~1.393 ms CPU** *(Live-Benchmark!)* wegen Depthwise-Conv-INT8-Overhead | **Sehr stark** bei Genauigkeit & Flexibilität, aber **überraschend langsam auf CPU** → verworfen |
 | **`felixhrdyn/mobileclip2-s0-onnx` (FP32 Vision)** | **Zero-Shot Vision-Language** (FastViT, 512-dim, 71,5 % ImageNet-1k Zero-Shot Top-1) | **Vision FP32: 43,4 MB** *(Text FP32 242,3 MB nur Build-Time!)* | `onnxruntime-web` (WASM) | **~112 ms CPU** *(Live-Benchmark!)* | **Top-Favorit!** ~12× schneller auf CPU als INT8, kein Quantisierungsverlust bei feinen Unterschieden (*Mandarine vs. Orange*, *Praline vs. Keks*) und mit ~55 MB Gesamt-Stack bequem im Budget! |
 | **`Xenova/clip-vit-base-patch32`** | Zero-Shot Vision-Language (englisch) | Vision INT8: **89,1 MB** (FP32: 578 MB, FP16: 289 MB)<br>Text INT8: **64,5 MB** (FP32: 242 MB, FP16: 121 MB) | Transformers.js (WASM/WebGPU) | ~400–1200 ms *(gesch. iPhone)* | **Unterlegen:** Vision INT8 ist ~8× größer als MobileCLIP2-S0 INT8 (~2× größer als FP32!) bei schlechterer Zero-Shot-Genauigkeit |
 | **`Xenova/siglip-base-patch16-224`** / **`onnx-community/siglip2-base-patch16-224-ONNX`** | Zero-Shot Vision-Language (**SigLIP 2: multilingual**) | Unquantisiert ~800 MB – 1,5 GB *(FP16/INT8 meist > 150–300 MB gesamt)* | Transformers.js (WebGPU/WASM) | ~500–2000 ms *(gesch. iPhone)* | Beste Qualität inkl. direktem Deutsch-Verständnis, aber für < 100–150 MB iOS-Budget derzeit zu schwer (Desktop-/WebGPU-Zukunftsoption) |
@@ -188,7 +188,7 @@ Herausforderung im deutschsprachigen Alltag: **lose Einzelstücke** wie *Apfel, 
 > [!IMPORTANT]
 > **Live-Befund aus `felixhrdyn/mobileclip2-s0-onnx` (INT8 vs. FP32):**  
 > Auf der CPU verursacht die dynamische INT8-Quantisierung der **Depthwise-Convolutions** im FastViT-Vision-Backbone erheblichen Konvertierungs-Overhead: **INT8 (`vision_model_quantized.onnx`, 11,3 MB) → ~1.393 ms CPU-Latenz**, während **FP32 (`vision_model.onnx`, 43,4 MB) → ~112 ms CPU-Latenz** erreicht!  
-> **Praxis-Schlussfolgerung:** Im Prototyp beide Dateien hinter einem **A/B-Toggle (`int8` / `fp32`)** anbieten und sowohl die Ladezeit (Mobilfunk-Trade-off: 11,3 vs. 43,4 MB) als auch die echte iPhone-WASM-Inferenzzeit messen.
+> **Schlussfolgerung:** Nur FP32 ausliefern.
 
 **Der Architektur-Trick: Precomputed Text-Embeddings (0 MB Text-Encoder im Browser!)**
 1. **Build-Time (einmalig in Node/Python):** Für alle kuratierten Lebensmittel (z. B. 30–500 Items) 1–3 präzise **englische** Prompt-Templates durch `text_model` schicken (da MobileCLIP2 englisch trainiert ist — z. B. `"a close-up photo of a tangerine or clementine"`, `"a single chocolate praline truffle"`), mitteln und L2-normalisieren.
@@ -331,22 +331,21 @@ async function ensurePersistentStorage(): Promise<{ supported: boolean; persiste
 
 | Komponente | Quelle / Model-ID | Dateien & Größe | Backend / Host-Pfad |
 | :--- | :--- | :--- | :--- |
-| **Barcode WASM** | npm `zxing-wasm` (`3.1.8`) | `zxing_reader.wasm` (**~1,04 MiB**) | Self-hosted in `/public/wasm/` (SW-Precache) |
+| **Barcode WASM** | npm `zxing-wasm` (`3.1.8`) | `zxing_reader.wasm` (**~1,04 MiB**) | Self-hosted in `static/wasm/` (Runtime-Cache des Service Workers) |
 | **OCR (Start-Prototyp)** | `tesseract.js` (`7.x`) + `tesseract-ocr/tessdata_fast` | Core (~4–4,5 MB) + `deu.traineddata` (~1,5 MB) + `eng.traineddata` (~4,0 MB) | WASM Singleton-Worker; `langPath` auf `/tessdata/` (fast) pinnen |
 | **OCR (A/B-Upgrade)** | HF: `monkt/paddleocr-onnx` / `xberg-io/paddleocr-onnx-models` | `det` (~4,6 MB) + `latin_PP-OCRv5_mobile_rec` (~7,86 MB) + `dict.txt` (1,63 KB) | `onnxruntime-web` WASM (single-thread, kein JSEP); `dict.txt` prüfen! |
-| **Food Zero-Shot (Favorit + A/B-Toggle!)** | HF: `felixhrdyn/mobileclip2-s0-onnx` | **INT8:** `vision_model_quantized.onnx` (**11,3 MB**, ~1.393 ms CPU)<br>**FP32:** `vision_model.onnx` (**43,4 MB**, ~112 ms CPU)<br>+ eigenes `food-embeddings.json` / `.bin` (~0,3–1 MB) | `onnxruntime-web` (`numThreads = 1`, `simd = true`, `proxy = false`, `/public/ort/`); **OPFS/Cache-API** |
+| **Food Zero-Shot** | HF: `felixhrdyn/mobileclip2-s0-onnx` | **FP32:** `vision_model.onnx` (**43,4 MB**, ~112 ms CPU)<br>+ eigenes `food-embeddings.json` / `.bin` (~0,3–1 MB) | `onnxruntime-web` (`numThreads = 1`, `simd = true`, `proxy = false`, `static/ort/`); **OPFS/Cache-API** |
 | **Optional: Transformers.js-Layout** | HF: `plhery/mobileclip2-onnx` | MobileCLIP2 S0/S2/B/L-14 | Alternative zu direktem ORT |
 | **Optional: Ultralight-Test / Food-101** | `Xenova/mobilevit-xx-small` (INT8 1,92 MB) · `juan1211/pratos-convnext-tiny-food101` (INT8 ~33 MB) | Benchmark-Vergleich | Nur für A/B-Referenztests |
 | **Optional: Auto-Cropper (v2)** | `yolov9t` / `yolo11n` ONNX | FP32 ~8,7–11 MB (INT8 ~4–6 MB) | Erst bei Hintergrund-Problemen im Feldtest |
 
 ### 6.3 Download-Budget & offene A/B-Fragen für den Prototyp
 
-- **Start-Stack (INT8 Vision):** `1,04 + ~9,5–10 + 11,3 + ~0,5` ≈ **22–23 MB** roh *(gzip/brotli geringer beim Transfer)*.
-- **Empfohlener Latenz-Stack (FP32 Vision):** `1,04 + ~9,5–10 + 43,4 + ~0,5` ≈ **54–55 MB** roh *(immer noch > 45–95 MB Puffer bis 100–150 MB!)*.
+- **Stack mit FP32 Vision:** `1,04 + ~9,5–10 + 43,4 + ~0,5` ≈ **54–55 MB** roh *(immer noch > 45–95 MB Puffer bis 100–150 MB!)*.
 - **Erweiterter Test-Stack (PP-OCRv5 mobile + FP32 Vision):** `1,04 + 12,5 + 43,4 + ~0,5` ≈ **57–58 MB** roh.
 
-**3 konkrete A/B-Fragen für den ersten iPhone-Feldtest:**
-1. **MobileCLIP2 INT8 vs. FP32:** Bestätigt sich der enorme CPU-Latenz-Vorteil (~112 ms vs. ~1.393 ms) auch in iOS Safari WASM, und wie stark verbessert FP32 die Top-3-Trefferquote bei *Mandarine vs. Orange*, *Praline vs. Schokokeks*, *Laugenbrezel vs. Brötchen*?
+**3 offene Fragen für den iPhone-Feldtest:**
+1. **MobileCLIP2 FP32:** Wie schnell ist die Inferenz in iOS Safari WASM, und wie gut ist die Top-3-Trefferquote bei *Mandarine vs. Orange*, *Praline vs. Schokokeks*, *Laugenbrezel vs. Brötchen*?
 2. **OCR:** Reicht `tesseract.js` v7 (`deu+eng`, `tessdata_fast`) auf 15–20 echten deutschen Etiketten (inkl. gekrümmter Folie/Dosen), oder lohnt der Integrationsaufwand für `PP-OCRv5 mobile` Latin?
 3. **Router:** Wie häufig landet die Canvas-Heuristik in der Grauzone (`0,30–0,70`), und wie zuverlässig löst der 2-Anchor-Check sie auf?
 
@@ -360,7 +359,7 @@ Weil iOS Safari keine JS-Memory-APIs bereitstellt und Jetsam-Kills JS-Logging ü
 | :--- | :--- | :--- |
 | **Gerätekontext & Modus** | Vergleichbarkeit Tab vs. PWA vs. Desktop | `userAgent`, `maxTouchPoints`, `hardwareConcurrency`, `matchMedia('(display-mode: standalone)').matches`, `crossOriginIsolated` |
 | **`deviceMemory` & Heap-APIs** | Dokumentiert fehlende iOS-APIs | `navigator.deviceMemory ?? 'unsupported'`, `performance.memory?.usedJSHeapSize ?? 'unsupported'` |
-| **Backend & Flags** | Verifiziert echte Runtime-Konfiguration | `wasm` / `webgpu`, `numThreads`, `simd`, `proxy`, Modellvariante (`int8` / `fp32`), `Boolean(navigator.gpu)` + ggf. `adapter.limits` |
+| **Backend & Flags** | Verifiziert echte Runtime-Konfiguration | `wasm` / `webgpu`, `numThreads`, `simd`, `proxy`, `Boolean(navigator.gpu)` + ggf. `adapter.limits` |
 | **Download & Cache** | Misst Mobilfunk-Hürde beim Cold Start | `downloadMs`, `bytesTotal`, `cacheHit` (`true`/`false`), Store (`opfs` / `cache-api` / `indexeddb`) |
 | **Cold Start (`sessionCreateMs`)** | Misst Compile- & Init-Spitze | Von Buffer-Übergabe bis `InferenceSession.create()` fertig |
 | **Warm Start (`warmLoadMs`)** | Prüft Nutzen des Offline-Caches | Aus OPFS/Cache lesen + `create()` getrennt vom Cold Start messen |
@@ -456,4 +455,4 @@ async function runWithCrashMarker<T>(phase: string, model: string, fn: () => Pro
 
 ---
 
-*Erstellt als Synthese aus [research-ios-infra.md](research-ios-infra.md) und [research-models.md](research-models.md) inkl. Live-Benchmark-Befund aus `felixhrdyn/mobileclip2-s0-onnx`.*
+*Synthese der Recherche 2025/2026 inkl. Live-Benchmark-Befund aus `felixhrdyn/mobileclip2-s0-onnx`.*

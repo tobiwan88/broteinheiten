@@ -55,7 +55,8 @@ function attachGlobalGuards(page: Page): ErrorCollectors {
 			failureText.includes('ERR_ABORTED') ||
 			failureText.includes('ERR_INTERNET_DISCONNECTED') ||
 			failureText.toLowerCase().includes('cancelled') ||
-			(isOfflineNow && failureText.includes('ERR_FAILED'))
+			// WebKit reports a lost connection only as an internal error
+			(isOfflineNow && /ERR_FAILED|WebKit encountered an internal error/.test(failureText))
 		) {
 			return;
 		}
@@ -299,7 +300,7 @@ test('1. Offline Food-Vision nach Warmup: Banane, Brezel, Praline (+ Kaki, Zitro
 	const lastBeText = (await page.locator('.hero-be-value').textContent())?.trim() ?? '';
 	await page.getByRole('button', { name: new RegExp(`Bestätigen · ${lastBeText} BE`) }).click();
 	await expect(page.locator('.camera-meal-pill')).toContainText(
-		`Mahlzeit · ${lastBeText} BE (1 Teil)`
+		`Mahlzeit · ~${lastBeText} BE (1 Teil)`
 	);
 });
 
@@ -326,7 +327,10 @@ test('2. Offline Etiketten & Inhaltsangaben (OCR)', async ({ page, context }) =>
 	await expect(page.locator('.stat-tile.highlight')).toContainText('52');
 	await expect(page.locator('#suggestions-kh-input')).toHaveValue(/^52([.,]0)?$/);
 
+	// Keine Portion auf dem Etikett: Die Menge muss gewählt werden (100 g → 52 g KH → 4,3 BE)
 	await page.getByRole('button', { name: /Portion & BE wählen/ }).click();
+	await expect(page.locator('.hero-be-value')).toHaveText('–');
+	await page.getByRole('radio', { name: '100 g', exact: true }).click();
 	await expect(page.locator('.hero-be-value')).toHaveText('4,3');
 	await expect(page.locator('.hero-be-unit')).toHaveText('BE');
 	await expect(page.locator('.hero-be-sub')).toContainText('52,0 g Kohlenhydrate');
@@ -345,12 +349,14 @@ test('2. Offline Etiketten & Inhaltsangaben (OCR)', async ({ page, context }) =>
 		await expect(page.locator('.edit-kh-unit')).toContainText('100 ml');
 
 		await page.getByRole('button', { name: /Portion & BE wählen/ }).click();
-		await expect(page.locator('.kh-meta')).toContainText('10,6 g / 100 ml');
+		await expect(page.locator('.kh-meta')).toContainText('10,6 g KH / 100 ml');
 		await expect(page.locator('.hero-be-unit')).toHaveText('BE');
+		await expect(page.locator('.hero-be-value')).toHaveText('–');
+		await page.getByRole('radio', { name: '200 ml', exact: true }).click();
 
 		const subText = (await page.locator('.hero-be-sub').textContent()) ?? '';
 		expect(subText, `ResultSheet muss ml anzeigen, erhielt: "${subText}"`).toContain('ml');
-		const match = subText.match(/([\d,]+)\s*g Kohlenhydrate\s*·\s*~(\d+)\s*ml/);
+		const match = subText.match(/([\d,]+)\s*g Kohlenhydrate\s*·\s*(\d+)\s*ml/);
 		expect(match, `Unerwartetes Format in hero-be-sub: "${subText}"`).not.toBeNull();
 		const displayedKh = parseDeNumber(match?.[1] ?? '0');
 		const displayedMl = Number(match?.[2] ?? '0');
@@ -433,10 +439,10 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 	context,
 }) => {
 	// 1. BLS-4.0-Katalog einmal online von localhost (/data/bls4-catalog.json) vorladen
-	await page.getByRole('button', { name: /Suche \/ BLS/ }).click();
-	const browseWarmupDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
+	await page.getByRole('button', { name: 'Suche', exact: true }).click();
+	const browseWarmupDialog = page.getByRole('dialog', { name: 'Lebensmittel suchen' });
 	await expect(browseWarmupDialog).toBeVisible();
-	await browseWarmupDialog.getByRole('tab', { name: /BLS 4\.0/ }).click();
+	await browseWarmupDialog.getByRole('tab', { name: 'Datenbank' }).click();
 	await expect(browseWarmupDialog.locator('.browse-row').first()).toBeVisible();
 	await page.keyboard.press('Escape');
 
@@ -461,11 +467,11 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 	await page.getByRole('radio', { name: /Normal/ }).click();
 	await expect(page.locator('.hero-be-value')).toHaveText('2,9');
 	await page.getByRole('button', { name: /Bestätigen · 2,9 BE/ }).click();
-	await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · 2,9 BE \(1 Teil\)/);
+	await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · ~2,9 BE \(1 Teil\)/);
 
 	// 4. Tippfehler-Suche offline: "Kacki" -> "Kaki / Sharon", "Pumpernikel" -> "Pumpernickel"
-	await page.getByRole('button', { name: /Suche \/ BLS/ }).click();
-	const browseDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
+	await page.getByRole('button', { name: 'Suche', exact: true }).click();
+	const browseDialog = page.getByRole('dialog', { name: 'Lebensmittel suchen' });
 	await expect(browseDialog).toBeVisible();
 
 	const searchInput = browseDialog.getByRole('searchbox');
@@ -482,20 +488,20 @@ test('3. Offline BLS 4.0, 1-Tap-Getränke & Tippfehler-Suche (Kacki, Pumpernikel
 	await expect(pumpernickelRow).toBeVisible();
 	await pumpernickelRow.click();
 
-	// Deterministische BE-Berechnung für BLS-Eintrag (50 g × 37,5 g/100 g = 18,8 g → 1,6 BE)
-	await expect(page.locator('.hero-be-value')).toHaveText('1,6');
-	await expect(page.locator('.hero-be-sub')).toContainText('18,8 g Kohlenhydrate');
-	await page.getByRole('button', { name: /Bestätigen · 1,6 BE/ }).click();
+	// Deterministische BE-Berechnung für BLS-Eintrag (50 g × 31,1 g/100 g = 15,55 g → 1,3 BE)
+	await expect(page.locator('.hero-be-value')).toHaveText('1,3');
+	await expect(page.locator('.hero-be-sub')).toContainText('15,6 g Kohlenhydrate');
+	await page.getByRole('button', { name: /Bestätigen · 1,3 BE/ }).click();
 
-	// 5. Mahlzeit-Sammelkorb offline prüfen (2,9 + 1,6 = 4,5 BE, 35,0 + 18,8 = 53,8 g KH)
+	// 5. Mahlzeit-Sammelkorb offline prüfen (34,98 + 15,55 = 50,53 g KH → 4,2 BE)
 	const mealPill = page.locator('.camera-meal-pill');
-	await expect(mealPill).toContainText(/Mahlzeit · 4,5 BE \(2 Teile\)/);
+	await expect(mealPill).toContainText(/Mahlzeit · ~4,2 BE \(2 Teile\)/);
 	await mealPill.click();
 
 	const mealDialog = page.getByRole('dialog', { name: 'Mahlzeit' });
 	await expect(mealDialog).toBeVisible();
-	await expect(mealDialog.locator('.total-number')).toHaveText('4,5');
-	await expect(mealDialog.locator('.total-meta')).toContainText('53,8 g KH');
+	await expect(mealDialog.locator('.total-number')).toHaveText('4,2');
+	await expect(mealDialog.locator('.total-meta')).toContainText('50,5 g KH');
 	await expect(mealDialog.locator('.entry-row')).toHaveCount(2);
 	await expect(mealDialog).toContainText('Cola / Limonade');
 	await expect(mealDialog).toContainText('330 ml');

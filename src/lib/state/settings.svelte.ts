@@ -1,11 +1,5 @@
 import { DEFAULT_ENABLED_PACKS, normalizeEnabledPacks } from '../core/catalog/foods.ts';
-import type {
-	AnalysisMode,
-	ExecutionBackend,
-	FoodPackId,
-	UnitMode,
-	VisionModelVariant,
-} from '../types/index.ts';
+import type { ExecutionBackend, FoodPackId, UnitMode } from '../types/index.ts';
 
 export type Language = 'de' | 'en' | 'ru';
 export type LanguageMode = 'auto' | Language;
@@ -15,7 +9,6 @@ const SUPPORTED_LANGUAGES = ['de', 'en', 'ru'] as const;
 const STORAGE_KEYS = {
 	language: 'be_language',
 	unitMode: 'be_unit_mode',
-	analysisMode: 'be_analysis_mode',
 	backend: 'be_execution_backend',
 	enabledPacks: 'be_enabled_packs',
 	ocrRussian: 'be_ocr_russian',
@@ -59,18 +52,6 @@ function readStoredEnum<T extends string>(key: string, allowed: readonly T[], fa
 		}
 	} catch {
 		// Ignore Safari private mode / storage errors
-	}
-	return fallback;
-}
-
-function readStoredBool(key: string, fallback: boolean): boolean {
-	if (!hasBrowser()) return fallback;
-	try {
-		const raw = window.localStorage.getItem(key);
-		if (raw === 'true') return true;
-		if (raw === 'false') return false;
-	} catch {
-		// Ignore storage errors
 	}
 	return fallback;
 }
@@ -138,27 +119,22 @@ export class SettingsStore {
 	}
 
 	unitMode = $state<UnitMode>(readStoredEnum(STORAGE_KEYS.unitMode, ['BE', 'KE'] as const, 'BE'));
-	analysisMode = $state<AnalysisMode>(
-		readStoredEnum(STORAGE_KEYS.analysisMode, ['auto', 'label', 'food'] as const, 'auto')
-	);
 	backend = $state<ExecutionBackend>(
 		readStoredEnum(STORAGE_KEYS.backend, ['wasm', 'webgpu'] as const, 'wasm')
 	);
 	enabledPacks = $state<FoodPackId[]>(readStoredEnabledPacks());
-	ocrRussian = $state<boolean>(readStoredBool(STORAGE_KEYS.ocrRussian, false));
+	#ocrRussianChoice = $state(
+		readStoredEnum<'true' | 'false' | ''>(STORAGE_KEYS.ocrRussian, ['true', 'false'], '')
+	);
 
-	get visionVariant(): VisionModelVariant {
-		return 'fp32';
+	/** On for Russian unless switched off, off for others unless switched on. */
+	get ocrRussian(): boolean {
+		return this.#ocrRussianChoice ? this.#ocrRussianChoice === 'true' : this.language === 'ru';
 	}
 
 	setUnitMode(next: UnitMode): void {
 		this.unitMode = next;
 		writeStorage(STORAGE_KEYS.unitMode, next);
-	}
-
-	setAnalysisMode(next: AnalysisMode): void {
-		this.analysisMode = next;
-		writeStorage(STORAGE_KEYS.analysisMode, next);
 	}
 
 	setBackend(next: ExecutionBackend): void {
@@ -167,8 +143,8 @@ export class SettingsStore {
 	}
 
 	setOcrRussian(next: boolean): void {
-		this.ocrRussian = next;
-		writeStorage(STORAGE_KEYS.ocrRussian, String(next));
+		this.#ocrRussianChoice = next ? 'true' : 'false';
+		writeStorage(STORAGE_KEYS.ocrRussian, this.#ocrRussianChoice);
 	}
 
 	togglePack(packId: FoodPackId): void {

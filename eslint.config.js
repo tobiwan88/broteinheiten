@@ -13,7 +13,6 @@ export default tseslint.config(
 			'static/**',
 			'.cache/**',
 			'node_modules/**',
-			'scripts/**',
 			'playwright-report/**',
 			'test-results/**',
 		],

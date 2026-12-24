@@ -1,141 +1,244 @@
-import { calculateBE, calculateKE } from '../core/be/calculator.ts';
-import type { MealEntry } from '../types/index.ts';
+import {
+	createCarbsEntry,
+	createMealEntryId,
+	getMealTotals,
+	isText,
+	nowIso,
+	readMealEntry,
+	withAmount,
+} from '../core/meal/entry.ts';
+import {
+	EMPTY_MEAL_STATE,
+	finishMeal,
+	insertAt,
+	insertEntries,
+	isMealStale,
+	readMealState,
+	type MealState,
+} from '../core/meal/lifecycle.ts';
+import { withChoices, type EntryChoices } from '../core/meal/result.ts';
+import type { FinishedMeal, MealEntry, StoredMealEntry } from '../types/index.ts';
+import { PersistedState, type StorageError } from './persisted.svelte.ts';
 
-const MEAL_STORAGE_KEY = 'be_meal_entries';
-const VALID_SOURCES = new Set(['barcode', 'ocr', 'vision', 'manual']);
-let mealIdCounter = 0;
+export { createMealEntryId };
 
-const hasBrowser = (): boolean => typeof window !== 'undefined';
+export const MEAL_STORAGE_KEY = 'broteinheiten.meal.v2';
+export const LEGACY_MEAL_STORAGE_KEY = 'be_meal_entries';
 
-function isOptionalString(value: unknown): boolean {
-	return value === undefined || typeof value === 'string';
+export const MAX_ENTRY_NAME_LENGTH = 80;
+
+interface EntryChange {
+	grams?: number;
+	name?: string;
+	choices?: EntryChoices;
 }
 
-function isOptionalFiniteNumber(value: unknown): boolean {
-	return value === undefined || (typeof value === 'number' && Number.isFinite(value));
-}
+export type UndoAction = 'remove' | 'clear' | 'finish' | 'removeFinished';
 
-export function createMealEntryId(): string {
-	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-		return `meal-${crypto.randomUUID()}`;
-	}
-	mealIdCounter += 1;
-	return `meal-${Date.now()}-${mealIdCounter}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-export function isValidMealEntry(value: unknown): value is MealEntry {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-	const item = value as Record<string, unknown>;
-	return (
-		typeof item.id === 'string' &&
-		item.id.trim().length > 0 &&
-		typeof item.timestamp === 'string' &&
-		typeof item.name === 'string' &&
-		item.name.trim().length > 0 &&
-		typeof item.source === 'string' &&
-		VALID_SOURCES.has(item.source) &&
-		typeof item.grams === 'number' &&
-		Number.isFinite(item.grams) &&
-		item.grams >= 0 &&
-		typeof item.khPer100g === 'number' &&
-		Number.isFinite(item.khPer100g) &&
-		item.khPer100g >= 0 &&
-		typeof item.carbsGrams === 'number' &&
-		Number.isFinite(item.carbsGrams) &&
-		item.carbsGrams >= 0 &&
-		typeof item.be === 'number' &&
-		Number.isFinite(item.be) &&
-		item.be >= 0 &&
-		typeof item.ke === 'number' &&
-		Number.isFinite(item.ke) &&
-		item.ke >= 0 &&
-		isOptionalFiniteNumber(item.sugarPer100g) &&
-		isOptionalString(item.foodId) &&
-		isOptionalString(item.variantId) &&
-		isOptionalString(item.variantLabel) &&
-		isOptionalString(item.portionLabel) &&
-		isOptionalString(item.barcode) &&
-		isOptionalFiniteNumber(item.confidence)
-	);
-}
-
-// Older records may serialize missing optional metadata as null.
-export function readMealEntry(raw: unknown): MealEntry | null {
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-	const entry: Record<string, unknown> = { ...raw };
-	for (const key of ['foodId', 'variantId', 'variantLabel', 'portionLabel', 'barcode']) {
-		if (!isOptionalString(entry[key])) delete entry[key];
-	}
-	for (const key of ['sugarPer100g', 'confidence']) {
-		if (!isOptionalFiniteNumber(entry[key])) delete entry[key];
-	}
-	return isValidMealEntry(entry) ? entry : null;
-}
-
-function readStoredMeal(): MealEntry[] {
-	if (!hasBrowser()) return [];
-	try {
-		const raw = window.localStorage.getItem(MEAL_STORAGE_KEY);
-		if (!raw) return [];
-		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		return parsed.map(readMealEntry).filter((entry) => entry !== null);
-	} catch {
-		return [];
-	}
-}
-
-function persistMeal(entries: MealEntry[]): void {
-	if (!hasBrowser()) return;
-	try {
-		window.localStorage.setItem(MEAL_STORAGE_KEY, JSON.stringify(entries));
-	} catch {
-		// Ignore quota / private mode errors
-	}
+interface Undo {
+	action: UndoAction;
+	revert: (state: MealState) => MealState;
 }
 
 export class MealStore {
-	entries = $state<MealEntry[]>(readStoredMeal());
+	#state = new PersistedState<MealState>({
+		key: MEAL_STORAGE_KEY,
+		legacyKey: LEGACY_MEAL_STORAGE_KEY,
+		empty: EMPTY_MEAL_STATE,
+		read: readMealState,
+		keepUnsaved: true,
+	});
+	#now = $state(Date.now());
+	#undo = $state.raw<Undo | null>(null);
+	#totals = $derived(getMealTotals(this.#state.current.entries));
 
-	totalCarbs = $derived(
-		Math.round(this.entries.reduce((sum, entry) => sum + entry.carbsGrams, 0) * 10) / 10
-	);
-	totalBe = $derived(calculateBE(this.totalCarbs));
-	totalKe = $derived(calculateKE(this.totalCarbs));
-	count = $derived(this.entries.length);
-
-	add(entry: MealEntry): void {
-		if (!isValidMealEntry(entry)) return;
-		this.entries = [...this.entries, entry];
-		persistMeal(this.entries);
+	get entries(): StoredMealEntry[] {
+		return this.#state.current.entries;
+	}
+	/** Finished meals, newest first. */
+	get history(): FinishedMeal[] {
+		return this.#state.current.history;
+	}
+	get count(): number {
+		return this.entries.length;
+	}
+	/** When an item was last added (epoch ms) */
+	get touchedAt(): number {
+		return this.#state.current.touchedAt;
+	}
+	/** Totals are exact; round them for display only. */
+	get totalCarbs(): number {
+		return this.#totals.carbsGrams;
+	}
+	get totalBe(): number {
+		return this.#totals.be;
+	}
+	get totalKe(): number {
+		return this.#totals.ke;
+	}
+	/** The open meal is from hours ago: ask to `finish()` or `continueMeal()`. */
+	get stale(): boolean {
+		return isMealStale(this.#state.current, this.#now);
+	}
+	get undoAction(): UndoAction | null {
+		return this.#undo?.action ?? null;
+	}
+	get persistError(): StorageError | null {
+		return this.#state.error;
 	}
 
+	sync(key: string | null): void {
+		this.#state.sync(key);
+	}
+
+	/** Re-evaluates `stale`; call it when the app becomes visible again. */
+	refreshClock(): void {
+		this.#now = Date.now();
+	}
+
+	/**
+	 * Adds an entry. A stale meal is finished into the history first and never silently extended;
+	 * `undoAction` is then 'finish', and `undo()` merges both meals.
+	 */
+	add(entry: MealEntry): StoredMealEntry | null {
+		const valid = readMealEntry(entry);
+		return valid && this.#append([valid]) ? valid : null;
+	}
+
+	/** Adds x g of carbs without a food. */
+	addCarbs(carbsGrams: number, name?: string): StoredMealEntry | null {
+		const entry = createCarbsEntry(carbsGrams, name);
+		return entry && this.#append([entry]) ? entry : null;
+	}
+
+	/** Adds copies of entries from a saved or finished meal. Returns how many were added. */
 	appendEntries(entries: readonly MealEntry[]): number {
-		const valid = entries.filter(isValidMealEntry);
-		if (valid.length === 0) return 0;
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain serialized timestamp
-		const timestamp = new Date().toISOString();
-		const cloned = valid.map((entry) => ({
-			...entry,
-			id: createMealEntryId(),
-			timestamp,
-			be: calculateBE(entry.carbsGrams),
-			ke: calculateKE(entry.carbsGrams),
-		}));
-		this.entries = [...this.entries, ...cloned];
-		persistMeal(this.entries);
-		return cloned.length;
+		const timestamp = nowIso();
+		const copies = entries
+			.map(readMealEntry)
+			.filter((entry) => entry !== null)
+			.map((entry) => ({ ...entry, id: createMealEntryId(), timestamp }));
+		return copies.length > 0 && this.#append(copies) ? copies.length : 0;
 	}
 
-	remove(id: string): void {
-		this.entries = this.entries.filter((entry) => entry.id !== id);
-		persistMeal(this.entries);
+	/** Changes the amount, name, variant or toppings of an entry. False if a value is invalid or nothing changed. */
+	updateEntry(id: string, { grams, name, choices }: EntryChange): boolean {
+		if (name !== undefined && !isText(name)) return false;
+		return this.#state.update((state) => {
+			const entry = state.entries.find((item) => item.id === id);
+			const resized = entry && grams !== undefined ? withAmount(entry, grams) : entry;
+			const changed = resized && choices ? withChoices(resized, choices) : resized;
+			if (!changed) return state;
+			const updated =
+				name === undefined
+					? changed
+					: { ...changed, name: name.trim().slice(0, MAX_ENTRY_NAME_LENGTH), nameEn: undefined };
+			if (updated === entry) return state;
+			return { ...state, entries: state.entries.map((item) => (item.id === id ? updated : item)) };
+		});
 	}
 
-	clear(): void {
-		this.entries = [];
-		persistMeal(this.entries);
+	remove(id: string): boolean {
+		return this.#undoable('remove', (state) => {
+			const index = state.entries.findIndex((entry) => entry.id === id);
+			const removed = state.entries.slice(index, index + 1);
+			if (index < 0) return null;
+			return {
+				next: { ...state, entries: state.entries.filter((entry) => entry.id !== id) },
+				revert: (current) => insertEntries(current, removed, index),
+			};
+		});
 	}
+
+	/** Empties the meal but keeps it in the history, so a slip can be undone even days later. */
+	clear(): boolean {
+		return this.#undoable('clear', finishWithRevert);
+	}
+
+	/** Moves the meal into the history; the next entry starts a new meal. */
+	finish(): boolean {
+		return this.#undoable('finish', finishWithRevert);
+	}
+
+	/** Keeps adding to a stale meal. */
+	continueMeal(): void {
+		this.refreshClock();
+		this.#state.update((state) =>
+			state.entries.length === 0 ? state : { ...state, touchedAt: this.#now }
+		);
+	}
+
+	removeFinished(id: string): boolean {
+		return this.#undoable('removeFinished', (state) => {
+			const index = state.history.findIndex((meal) => meal.id === id);
+			const meal = state.history[index];
+			if (!meal) return null;
+			return {
+				next: { ...state, history: state.history.filter((item) => item !== meal) },
+				revert: (current) => ({ ...current, history: insertAt(current.history, index, [meal]) }),
+			};
+		});
+	}
+
+	/** Reverts the last remove, clear or finish. Entries added since then are kept. */
+	undo(): boolean {
+		const undo = this.#undo;
+		if (!undo) return false;
+		this.#undo = null;
+		return this.#state.update(undo.revert);
+	}
+
+	/** Drops the pending undo, e.g. when the user leaves the meal. */
+	dismissUndo(): void {
+		this.#undo = null;
+	}
+
+	#append(entries: StoredMealEntry[]): boolean {
+		this.refreshClock();
+		let undo: Undo | null = null;
+		const added = this.#state.update((state) => {
+			if (entries.some(({ id }) => state.entries.some((entry) => entry.id === id))) return state;
+			let base = state;
+			if (isMealStale(state, this.#now)) {
+				const finished = finishWithRevert(state);
+				if (finished) {
+					base = finished.next;
+					undo = { action: 'finish', revert: finished.revert };
+				}
+			}
+			return { ...base, entries: [...base.entries, ...entries], touchedAt: this.#now };
+		});
+		if (added) this.#undo = undo;
+		return added;
+	}
+
+	#undoable(
+		action: UndoAction,
+		change: (state: MealState) => { next: MealState; revert: Undo['revert'] } | null
+	): boolean {
+		let undo: Undo | null = null;
+		const changed = this.#state.update((state) => {
+			const result = change(state);
+			if (!result) return state;
+			undo = { action, revert: result.revert };
+			return result.next;
+		});
+		if (changed) this.#undo = undo;
+		return changed;
+	}
+}
+
+function finishWithRevert(state: MealState): { next: MealState; revert: Undo['revert'] } | null {
+	const next = finishMeal(state);
+	if (next === state) return null;
+	const finishedId = next.history[0]?.id;
+	return {
+		next,
+		revert: (current) => ({
+			...insertEntries(current, state.entries, 0),
+			history: current.history.filter((meal) => meal.id !== finishedId),
+		}),
+	};
 }
 
 export const mealStore = new MealStore();

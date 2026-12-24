@@ -105,3 +105,24 @@ export async function drawScaledToCanvas(
     decoded?.dispose();
   }
 }
+
+/** Speichert das aktuelle Videobild als JPEG; `null`, wenn (noch) kein Bild anliegt. */
+export async function captureVideoFrame(video: HTMLVideoElement): Promise<File | null> {
+  if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.9)
+    );
+    return blob && new File([blob], 'kamera.jpg', { type: 'image/jpeg' });
+  } catch {
+    return null;
+  } finally {
+    releaseCanvas(canvas);
+  }
+}

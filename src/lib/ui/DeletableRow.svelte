@@ -1,11 +1,13 @@
 <script lang="ts">
+	import Pencil from 'lucide-svelte/icons/pencil';
 	import Trash2 from 'lucide-svelte/icons/trash-2';
 	import type { Snippet } from 'svelte';
 	import { t } from '#lib/state/i18n.ts';
 
-	let { name, label, onDelete, children }: {
+	let { name, label, onEdit, onDelete, children }: {
 		name: string;
 		label: string;
+		onEdit?: () => void;
 		onDelete: () => boolean;
 		children: Snippet;
 	} = $props();
@@ -20,7 +22,12 @@
 	<button type="button" class="danger" onclick={() => (failed = !onDelete())}>{t('Löschen')}</button>
 {:else}
 	{@render children()}
-	<button type="button" class="trash" aria-label={label + ' · ' + name} onclick={() => (confirming = true)}>
+	{#if onEdit}
+		<button type="button" class="icon" aria-label={t('Bearbeiten') + ' · ' + name} onclick={onEdit}>
+			<Pencil size={16} aria-hidden="true" />
+		</button>
+	{/if}
+	<button type="button" class="icon trash" aria-label={label + ' · ' + name} onclick={() => (confirming = true)}>
 		<Trash2 size={16} aria-hidden="true" />
 	</button>
 {/if}
@@ -29,9 +36,7 @@
 	.name {
 		flex: 1;
 		min-width: 0;
-		text-overflow: ellipsis;
-		overflow: hidden;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 		font-size: 0.88rem;
 	}
 	button {
@@ -41,7 +46,9 @@
 		font-size: 0.83rem;
 		font-weight: 600;
 	}
-	.trash {
+	.icon {
+		flex-shrink: 0;
+		padding: 0;
 		display: grid;
 		place-items: center;
 		min-width: 44px;

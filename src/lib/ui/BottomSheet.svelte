@@ -69,6 +69,17 @@
 		const handler = () => onClose?.();
 		return registerCloseHandler(handler);
 	});
+
+	/** Moves focus into a modal and hands it back to the opener on close. */
+	function holdFocus(node: HTMLElement) {
+		const opener = document.activeElement;
+		if (!node.contains(opener)) node.focus({ preventScroll: true });
+		return () => {
+			const active = document.activeElement;
+			if (active !== document.body && !node.contains(active)) return;
+			if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+		};
+	}
 </script>
 
 {#snippet sheetContent()}
@@ -95,7 +106,7 @@
 					aria-label={resolvedCloseLabel}
 					onclick={onClose}
 				>
-					<X size={18} />
+					<X size={18} aria-hidden="true" />
 				</button>
 			{/if}
 		</header>
@@ -125,6 +136,8 @@
 				class="bs-sheet bs-modal"
 				role="dialog"
 				aria-modal="true"
+				tabindex="-1"
+				{@attach holdFocus}
 				aria-label={label}
 				style:max-height={maxHeight}
 				style:height={height}
@@ -170,11 +183,13 @@
 		box-shadow: var(--shadow-sheet, 0 -10px 40px rgba(0, 0, 0, 0.22));
 		padding-bottom: env(safe-area-inset-bottom, 0px);
 		overflow: hidden;
+		overflow-wrap: break-word;
 		animation: bsSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.bs-modal {
 		max-width: 600px;
+		outline: none;
 	}
 
 	.bs-docked {
@@ -241,8 +256,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 34px;
-		height: 34px;
+		width: 44px;
+		height: 44px;
 		border-radius: var(--radius-pill, 999px);
 		background: var(--sheet-surface, #eceae4);
 		color: var(--sheet-text, #1b2326);

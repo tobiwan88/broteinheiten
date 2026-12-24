@@ -23,7 +23,7 @@ test('optional setup survives a failed download and a cold offline launch', asyn
 	});
 	await page.goto('/');
 	await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
-	await page.getByRole('button', { name: 'Sprache & Installation' }).click();
+	await page.getByRole('button', { name: 'Einstellungen' }).click();
 	await page.getByRole('button', { name: 'Offline bereitmachen' }).click();
 	await expect(page.getByRole('alert')).toContainText('fehlgeschlagen');
 	await page.getByRole('button', { name: 'Erneut versuchen' }).click();
@@ -35,7 +35,7 @@ test('optional setup survives a failed download and a cold offline launch', asyn
 	await context.setOffline(true);
 	const offline = await context.newPage();
 	await offline.goto('/');
-	await offline.getByRole('button', { name: 'Suche / BLS' }).click();
+	await offline.getByRole('button', { name: 'Suche', exact: true }).click();
 	await offline.getByRole('searchbox').fill('Pumpernickel');
 	await expect(offline.getByText('Pumpernickel', { exact: true })).toBeVisible();
 	await offline.keyboard.press('Escape');

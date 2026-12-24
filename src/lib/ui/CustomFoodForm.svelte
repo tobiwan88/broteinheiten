@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { calculateCarbs, calculateUnits } from '#lib/core/be/calculator.ts';
+	import { untrack } from 'svelte';
+	import { calculateCarbs } from '#lib/core/be/calculator.ts';
 	import {
 		customFoodsStore,
 		parseCarbsInput,
@@ -7,261 +8,140 @@
 		type CustomFoodEntry,
 	} from '#lib/state/customFoods.svelte.ts';
 	import { decimal, t } from '#lib/state/i18n.ts';
+	import { amountInput, formatUnits } from '#lib/state/mealFormat.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
+	import type { AmountUnit } from '#lib/types/index.ts';
+	import SheetForm from './SheetForm.svelte';
+	import TextField from './TextField.svelte';
 
 	interface Props {
+		/** The food to edit; without it a new one is created */
+		food?: CustomFoodEntry | null;
 		initialName?: string;
 		onSave: (entry: CustomFoodEntry) => void;
 		onCancel: () => void;
 	}
 
-	let { initialName = '', onSave, onCancel }: Props = $props();
+	let { food = null, initialName = '', onSave, onCancel }: Props = $props();
 
-	const getInitialName = () => initialName;
+	const UNITS: AmountUnit[] = ['g', 'ml'];
+	const initial = untrack(() => ({
+		name: food?.name ?? initialName,
+		kh: food ? amountInput(food.khPer100g) : '',
+		portion: amountInput(food?.portionGrams ?? 100),
+		unit: food?.unit ?? 'g',
+	}));
 
-	let nameInput = $state(getInitialName());
-	let khInput = $state('');
-	let portionInput = $state('100');
-	let errorMessage = $state<string | null>(null);
+	let name = $state(initial.name);
+	let kh = $state(initial.kh);
+	let portion = $state(initial.portion);
+	let unit = $state<AmountUnit>(initial.unit);
+	let error = $state<{ field?: 'name' | 'kh' | 'portion'; message: string } | null>(null);
 
-	let nameEl = $state<HTMLInputElement | null>(null);
-	let khEl = $state<HTMLInputElement | null>(null);
-
-	let unitMode = $derived(settingsStore.unitMode);
-	let parsedKh = $derived(parseCarbsInput(khInput));
-	let parsedPortion = $derived(parsePortionInput(portionInput));
-
+	let khPer100g = $derived(parseCarbsInput(kh, settingsStore.language));
+	let portionGrams = $derived(parsePortionInput(portion, settingsStore.language));
 	let preview = $derived.by(() => {
-		if (parsedKh === null || parsedPortion === null) return null;
-		const carbsGrams = calculateCarbs(parsedPortion, parsedKh);
-		const units = calculateUnits(carbsGrams, unitMode);
-		return { carbsGrams, units };
+		if (khPer100g === null || portionGrams === null) return null;
+		const carbs = calculateCarbs(portionGrams, khPer100g);
+		return `${decimal(carbs)} ${t('g')} ${t('KH')} · ${formatUnits(carbs)}`;
 	});
 
-	$effect(() => {
-		if (getInitialName().trim()) {
-			khEl?.focus();
+	function save() {
+		if (!name.trim()) {
+			error = { field: 'name', message: t('Bitte einen Namen eingeben.') };
+		} else if (khPer100g === null) {
+			error = { field: 'kh', message: t('Bitte Kohlenhydrate zwischen 0 und 100 g eingeben.') };
+		} else if (portionGrams === null) {
+			error = { field: 'portion', message: t('Bitte eine gültige Portion eingeben.') };
 		} else {
-			nameEl?.focus();
-		}
-	});
-
-	function handleSubmit(event: SubmitEvent) {
-		event.preventDefault();
-		const trimmedName = nameInput.trim();
-		if (!trimmedName) {
-			errorMessage = t('Bitte einen Namen eingeben.');
-			nameEl?.focus();
-			return;
-		}
-		if (parsedKh === null) {
-			errorMessage = t('Bitte Kohlenhydrate zwischen 0 und 100 g eingeben.');
-			khEl?.focus();
-			return;
-		}
-		if (parsedPortion === null) {
-			errorMessage = t('Bitte eine gültige Portion in Gramm eingeben.');
-			return;
-		}
-
-		const created = customFoodsStore.add({
-			name: trimmedName,
-			khPer100g: parsedKh,
-			portionGrams: parsedPortion,
-		});
-		if (!created) {
-			errorMessage = t('Speichern nicht möglich.');
-			return;
-		}
-		errorMessage = null;
-		onSave(created);
-	}
-
-	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') {
-			event.stopPropagation();
-			onCancel();
+			const input = { name, khPer100g, portionGrams, unit };
+			const saved = food ? customFoodsStore.update(food.id, input) : customFoodsStore.add(input);
+			if (saved) onSave(saved);
+			else error = { message: t('Speichern nicht möglich.') };
 		}
 	}
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<form
-	class="custom-food-form"
+<SheetForm
 	data-testid="custom-food-form"
-	onsubmit={handleSubmit}
-	onkeydown={handleKeydown}
-	novalidate
+	{preview}
+	error={error?.message}
+	onSubmit={save}
+	{onCancel}
+	oninput={() => (error = null)}
 >
-	<label class="field">
-		<span class="field-label">{t('Name')}</span>
-		<input
-			bind:this={nameEl}
-			id="custom-food-name"
-			data-testid="custom-food-name-input"
-			type="text"
-			maxlength="80"
-			autocomplete="off"
-			placeholder={t('z. B. Omas Käsekuchen')}
-			bind:value={nameInput}
-			oninput={() => {
-				if (errorMessage) errorMessage = null;
-			}}
+	<TextField
+		label={t('Name')}
+		maxlength={80}
+		placeholder={t('z. B. Omas Käsekuchen')}
+		invalid={error?.field === 'name'}
+		focusOnMount={!initial.name.trim()}
+		bind:value={name}
+	/>
+	<fieldset>
+		<legend>{t('Einheit')}</legend>
+		{#each UNITS as option (option)}
+			<label>
+				<input type="radio" name="custom-food-unit" value={option} bind:group={unit} />
+				{t(option)}
+			</label>
+		{/each}
+	</fieldset>
+	<div class="grid">
+		<TextField
+			label={t(unit === 'ml' ? 'KH pro 100 ml' : 'KH pro 100 g')}
+			inputmode="decimal"
+			placeholder="0–100"
+			invalid={error?.field === 'kh'}
+			focusOnMount={Boolean(initial.name.trim())}
+			bind:value={kh}
 		/>
-	</label>
-
-	<div class="field-grid">
-		<label class="field">
-			<span class="field-label">{t('KH pro 100 g')}</span>
-			<input
-				bind:this={khEl}
-				id="custom-food-kh"
-				data-testid="custom-food-kh-input"
-				type="text"
-				inputmode="decimal"
-				autocomplete="off"
-				placeholder="0–100"
-				bind:value={khInput}
-				oninput={() => {
-					if (errorMessage) errorMessage = null;
-				}}
-			/>
-		</label>
-
-		<label class="field">
-			<span class="field-label">{t('Portion (g)')}</span>
-			<input
-				id="custom-food-portion"
-				data-testid="custom-food-portion-input"
-				type="text"
-				inputmode="decimal"
-				autocomplete="off"
-				placeholder="100"
-				bind:value={portionInput}
-				oninput={() => {
-					if (errorMessage) errorMessage = null;
-				}}
-			/>
-		</label>
+		<TextField
+			label={t(unit === 'ml' ? 'Portion (ml)' : 'Portion (g)')}
+			inputmode="decimal"
+			invalid={error?.field === 'portion'}
+			bind:value={portion}
+		/>
 	</div>
-
-	{#if preview}
-		<span class="form-preview tabular">
-			{decimal(preview.carbsGrams)} g {t('KH')} · {decimal(preview.units)} {unitMode}
-		</span>
-	{/if}
-	{#if errorMessage}
-		<p class="form-error" role="alert" data-testid="custom-food-error">{errorMessage}</p>
-	{/if}
-
-	<div class="form-actions">
-		<button
-			type="button"
-			class="btn-cancel"
-			data-testid="custom-food-cancel-btn"
-			onclick={onCancel}
-		>
-			{t('Abbrechen')}
-		</button>
-		<button type="submit" class="btn-save" data-testid="custom-food-save-btn">
-			{t('Speichern')}
-		</button>
-	</div>
-</form>
+</SheetForm>
 
 <style>
-	.custom-food-form {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding: 14px;
-		border-radius: 16px;
-		background: var(--sheet-surface);
-		border: 1px solid var(--sheet-hairline);
-	}
-
-	.form-preview {
-		font-size: 0.78rem;
-		font-weight: 600;
-		color: var(--accent);
-		white-space: nowrap;
-	}
-
-	.field-grid {
+	.grid {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
 		gap: 10px;
 	}
 
-	.field {
+	fieldset {
 		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-	}
-
-	.field-label {
-		font-size: 0.76rem;
-		font-weight: 600;
-		color: var(--sheet-text-muted);
-	}
-
-	.field input {
-		width: 100%;
-		min-height: 42px;
-		padding: 0 12px;
-		border-radius: 12px;
-		border: 1px solid var(--sheet-hairline);
-		background: #ffffff;
-		font-size: 16px;
-		color: var(--sheet-text);
-		outline: none;
-	}
-
-	.field input:focus {
-		border-color: var(--accent);
-	}
-
-	.field input::placeholder {
-		color: var(--sheet-text-muted);
-		opacity: 0.75;
-	}
-
-	.form-error {
-		font-size: 0.8rem;
-		font-weight: 500;
-		color: var(--danger);
-	}
-
-	.form-actions {
-		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-		padding-top: 2px;
+		gap: 0 18px;
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
 
-	.btn-cancel {
-		min-height: 38px;
-		padding: 0 14px;
-		border-radius: 12px;
-		font-size: 0.86rem;
-		font-weight: 500;
+	legend {
+		padding: 0;
+		font-size: 0.8rem;
+		font-weight: 600;
 		color: var(--sheet-text-muted);
 	}
 
-	.btn-cancel:hover {
-		background: rgba(27, 35, 38, 0.06);
-		color: var(--sheet-text);
+	fieldset label {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 44px;
+		min-height: 44px;
+		font-weight: 600;
 	}
 
-	.btn-save {
-		min-height: 38px;
-		padding: 0 18px;
-		border-radius: 12px;
-		background: var(--accent);
-		color: var(--accent-text);
-		font-size: 0.86rem;
-		font-weight: 600;
+	fieldset input {
+		width: 20px;
+		height: 20px;
+		margin: 0;
+		accent-color: var(--accent);
 	}
 </style>

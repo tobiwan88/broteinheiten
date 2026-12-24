@@ -1,238 +1,241 @@
 <script lang="ts">
-	import { t, decimal } from '#lib/state/i18n.ts';
+	import { tick } from 'svelte';
 	import BookmarkPlus from 'lucide-svelte/icons/bookmark-plus';
+	import ChevronLeft from 'lucide-svelte/icons/chevron-left';
+	import History from 'lucide-svelte/icons/history';
+	import Plus from 'lucide-svelte/icons/plus';
 	import Trash2 from 'lucide-svelte/icons/trash-2';
-	import { calculateUnits } from '#lib/core/be/calculator.ts';
-	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
+	import { isEstimatedEntry } from '#lib/core/meal/entry.ts';
+	import { decimal, t } from '#lib/state/i18n.ts';
 	import { mealStore } from '#lib/state/meal.svelte.ts';
-	import { MAX_SAVED_MEAL_NAME_LENGTH, savedMealsStore } from '#lib/state/savedMeals.svelte.ts';
+	import { formatMealDate } from '#lib/state/mealFormat.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
-	import type { MealEntry } from '#lib/types/index.ts';
 	import BottomSheet from './BottomSheet.svelte';
-	import FoodIcon from './FoodIcon.svelte';
+	import CarbsForm from './CarbsForm.svelte';
+	import MealEntryForm from './MealEntryForm.svelte';
+	import MealEntryRow from './MealEntryRow.svelte';
+	import MealHistory from './MealHistory.svelte';
+	import SaveMealForm from './SaveMealForm.svelte';
+	import StaleMeal from './StaleMeal.svelte';
+	import StorageNotice from './StorageNotice.svelte';
+	import UndoBar from './UndoBar.svelte';
 
-	interface Props {
-		open: boolean;
-		onClose: () => void;
-	}
+	let { open, onClose, onAddFood }: { open: boolean; onClose: () => void; onAddFood: () => void } =
+		$props();
 
-	let { open, onClose }: Props = $props();
+	const CLOCK_INTERVAL_MS = 60_000;
 
-	let saving = $state(false);
-	let templateName = $state('');
-	let saveError = $state('');
-	let savedNotice = $state('');
-	let nameInputEl = $state<HTMLInputElement | null>(null);
+	let showHistory = $state(false);
+	let form = $state<'carbs' | 'save' | null>(null);
+	let editingId = $state<string | null>(null);
+	let justSaved = $state(false);
+	let bodyEl = $state<HTMLElement | null>(null);
 
 	let unitMode = $derived(settingsStore.unitMode);
-	let totalPrimary = $derived(unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe);
-
-	$effect(() => {
-		if (!open) {
-			saving = false;
-			templateName = '';
-			saveError = '';
-			savedNotice = '';
-		}
-	});
-
-	$effect(() => {
-		if (saving && nameInputEl) {
-			nameInputEl.focus();
-		}
-	});
-
-	function formatTime(iso: string): string {
-		const date = new Date(iso);
-		if (Number.isNaN(date.getTime())) return '';
-		return date.toLocaleTimeString(settingsStore.language, { hour: '2-digit', minute: '2-digit' });
-	}
-
-	function getEntryCategory(entry: MealEntry) {
-		return entry.foodId ? FOOD_MAP[entry.foodId]?.category : undefined;
-	}
-
-	function getEntryUnit(entry: MealEntry): string {
-		return entry.foodId && FOOD_MAP[entry.foodId]?.isLiquid ? 'ml' : 'g';
-	}
-
-	function formatEntryName(entry: MealEntry): string {
-		if (
-			entry.source === 'barcode' ||
-			entry.foodId?.startsWith('custom-') ||
-			entry.id.startsWith('custom-')
-		) {
-			return entry.name;
-		}
-		return t(entry.name);
-	}
-
-	function openSaveForm() {
-		saving = true;
-		templateName = '';
-		saveError = '';
-		savedNotice = '';
-	}
-
-	function cancelSave() {
-		saving = false;
-		templateName = '';
-		saveError = '';
-	}
-
-	function handleSaveTemplate(event: SubmitEvent) {
-		event.preventDefault();
-		const trimmed = templateName.trim();
-		if (!trimmed) {
-			saveError = t('Bitte einen Namen eingeben.');
-			return;
-		}
-		const saved = savedMealsStore.save(trimmed, mealStore.entries);
-		if (!saved) {
-			saveError = t('Speichern nicht möglich.');
-			return;
-		}
-		saving = false;
-		templateName = '';
-		saveError = '';
-		savedNotice = t('Gespeichert');
-	}
-
-	function handleClearMeal() {
-		mealStore.clear();
-		saving = false;
-		templateName = '';
-		saveError = '';
-		savedNotice = '';
-	}
-
-	let entryRows = $derived(
-		mealStore.entries.map((entry) => ({
-			entry,
-			name: formatEntryName(entry),
-			category: getEntryCategory(entry),
-			amountUnit: getEntryUnit(entry),
-		}))
+	let total = $derived(unitMode === 'BE' ? mealStore.totalBe : mealStore.totalKe);
+	let otherUnit = $derived(
+		unitMode === 'BE' ? `${decimal(mealStore.totalKe)} KE` : `${decimal(mealStore.totalBe)} BE`
 	);
+	let estimated = $derived(mealStore.entries.some(isEstimatedEntry));
+	let title = $derived(t(showHistory ? 'Verlauf' : 'Mahlzeit'));
+	let hasCurrentMeal = $derived(mealStore.count > 0 && !mealStore.stale);
+
+	$effect(() => {
+		if (open) return;
+		showHistory = false;
+		resetForms();
+	});
+
+	// This component stays mounted, so the meal also goes stale while the camera is showing.
+	$effect(() => {
+		const timer = setInterval(() => mealStore.refreshClock(), CLOCK_INTERVAL_MS);
+		return () => clearInterval(timer);
+	});
+
+	function resetForms() {
+		form = null;
+		editingId = null;
+		justSaved = false;
+	}
+
+	/** Runs an action that replaces the focused button, and keeps the focus inside the sheet. */
+	async function change(action: () => void) {
+		resetForms();
+		action();
+		await tick();
+		if (!bodyEl?.contains(document.activeElement)) bodyEl?.focus({ preventScroll: true });
+	}
+
+	function openForm(next: 'carbs' | 'save') {
+		resetForms();
+		form = next;
+	}
+
+	function close() {
+		mealStore.dismissUndo();
+		onClose();
+	}
+
+	function reuse(id: string) {
+		const meal = mealStore.history.find((item) => item.id === id);
+		if (!meal) return;
+		void change(() => {
+			mealStore.appendEntries(meal.entries);
+			showHistory = false;
+		});
+	}
 </script>
+
+<svelte:document
+	onvisibilitychange={() => {
+		if (!document.hidden) mealStore.refreshClock();
+	}}
+/>
+
+{#snippet footer()}
+	<div class="footer-actions">
+		<button type="button" class="clear-btn" onclick={() => change(() => mealStore.clear())}>
+			<Trash2 size={16} aria-hidden="true" />
+			{t('Leeren')}
+		</button>
+		<button type="button" class="finish-btn" onclick={() => change(() => mealStore.finish())}>
+			{t('Abschließen')}
+		</button>
+	</div>
+{/snippet}
 
 <BottomSheet
 	{open}
 	variant="modal"
-	label={t('Mahlzeit')}
-	title={`${t('Mahlzeit')} (${mealStore.count})`}
+	label={title}
+	title={hasCurrentMeal && !showHistory ? `${title} (${mealStore.count})` : title}
+	subtitle={hasCurrentMeal && !showHistory ? formatMealDate(mealStore.touchedAt) : undefined}
 	closeLabel={t('Mahlzeit schließen')}
-	{onClose}
+	onClose={close}
+	footer={hasCurrentMeal && !showHistory && !form && !editingId ? footer : undefined}
 >
-	{#if mealStore.count === 0}
-		<p class="empty-state">{t('Noch nichts hinzugefügt.')}</p>
-	{:else}
-		<section class="total-card">
-			<div class="total-primary tabular">
-				<span class="total-number">{decimal(totalPrimary)}</span>
-				<span class="total-unit">{unitMode}</span>
-			</div>
-			<div class="total-meta tabular">
-				<span>{decimal(mealStore.totalCarbs)} g {t('KH')}</span>
-				<span aria-hidden="true">·</span>
-				<span>{decimal(mealStore.totalBe)} BE</span>
-				<span aria-hidden="true">·</span>
-				<span>{decimal(mealStore.totalKe)} KE</span>
-			</div>
-		</section>
-
-		<ul class="entry-list">
-			{#each entryRows as row (row.entry.id)}
-				<li class="entry-row">
-					{#if row.category}
-						<FoodIcon category={row.category} size={20} slot={true} />
-					{:else if row.entry.source === 'barcode'}
-						<FoodIcon kind="barcode" size={20} slot={true} />
-					{:else if row.entry.source === 'ocr'}
-						<FoodIcon kind="label" size={20} slot={true} />
-					{:else}
-						<FoodIcon kind="food" size={20} slot={true} />
-					{/if}
-					<div class="entry-info">
-						<div class="entry-name">
-							{row.name}{#if row.entry.variantLabel}<span class="entry-variant"> · {row.entry.variantLabel.split(' · ').map(t).join(' · ')}</span>{/if}
-						</div>
-						<div class="entry-sub tabular">
-							{Math.round(row.entry.grams)} {row.amountUnit} · {decimal(row.entry.carbsGrams)} g {t('KH')}{#if formatTime(row.entry.timestamp)} · {formatTime(row.entry.timestamp)}{/if}
-						</div>
-					</div>
-					<div class="entry-right">
-						<span class="entry-value tabular">{decimal(calculateUnits(row.entry.carbsGrams, unitMode))} {unitMode}</span>
-						<button
-							type="button"
-							class="icon-delete"
-							aria-label={settingsStore.language === 'de' ? `${row.name} entfernen` : `${t('Entfernen')} ${row.name}`}
-							onclick={() => mealStore.remove(row.entry.id)}
-						>
-							<Trash2 size={15} />
-						</button>
-					</div>
-				</li>
-			{/each}
-		</ul>
-
-		{#if saving}
-			<form class="save-form" data-testid="saved-meal-save-form" onsubmit={handleSaveTemplate}>
-				<input
-					bind:this={nameInputEl}
-					type="text"
-					class="save-input"
-					aria-label={t('Name der Mahlzeit')}
-					placeholder={t('z. B. Frühstück')}
-					maxlength={MAX_SAVED_MEAL_NAME_LENGTH}
-					data-testid="saved-meal-name-input"
-					bind:value={templateName}
-				/>
-				<button type="submit" class="save-submit-btn" data-testid="saved-meal-save-submit">
-					{t('Speichern')}
-				</button>
-				<button
-					type="button"
-					class="save-cancel-btn"
-					data-testid="saved-meal-save-cancel"
-					onclick={cancelSave}
-				>
-					{t('Abbrechen')}
-				</button>
-			</form>
-			{#if saveError}
-				<p class="save-error" role="alert">{saveError}</p>
-			{/if}
-		{:else}
-			<div class="save-bar">
-				<button
-					type="button"
-					class="save-trigger-btn"
-					data-testid="saved-meal-open-save"
-					onclick={openSaveForm}
-				>
-					<BookmarkPlus size={15} />
-					<span>{t('Mahlzeit speichern')}</span>
-				</button>
-				{#if savedNotice}
-					<span class="saved-notice" role="status" data-testid="saved-meal-saved-notice">
-						{savedNotice}
-					</span>
-				{/if}
-			</div>
+	<div class="body" bind:this={bodyEl} tabindex="-1">
+		<StorageNotice error={mealStore.persistError} />
+		{#if mealStore.undoAction}
+			<UndoBar action={mealStore.undoAction} onUndo={() => change(() => mealStore.undo())} />
 		{/if}
 
-		<div class="sheet-footer-actions">
-			<button type="button" class="clear-btn" onclick={handleClearMeal}>
-				<Trash2 size={15} />
-				<span>{t('Leeren')}</span>
+		{#if showHistory}
+			<button type="button" class="tool back" onclick={() => change(() => (showHistory = false))}>
+				<ChevronLeft size={16} aria-hidden="true" />
+				{t('Zurück')}
 			</button>
-			<button type="button" class="done-btn" onclick={onClose}>{t('Fertig')}</button>
-		</div>
-	{/if}
+			<MealHistory
+				onReuse={reuse}
+				onRemove={(id) => change(() => mealStore.removeFinished(id))}
+			/>
+		{:else}
+			{#if mealStore.stale}
+				<StaleMeal
+					onFinish={() => change(() => mealStore.finish())}
+					onContinue={() => change(() => mealStore.continueMeal())}
+				/>
+			{:else if mealStore.count === 0}
+				<p class="empty-state">{t('Noch nichts hinzugefügt.')}</p>
+			{:else}
+				<section class="total-card">
+					<div class="total-primary tabular">
+						{#if estimated}<span class="total-estimate" aria-hidden="true">~</span><span class="sr-only">{t('Geschätzt')}</span>{/if}
+						<span class="total-number">{decimal(total)}</span>
+						<span class="total-unit">{unitMode}</span>
+					</div>
+					<div class="total-meta tabular">
+						<span>{decimal(mealStore.totalCarbs)} {t('g')} {t('KH')}</span>
+						<span aria-hidden="true">·</span>
+						<span>{otherUnit}</span>
+					</div>
+				</section>
+
+				<ul class="entry-list">
+					{#each mealStore.entries as entry (entry.id)}
+						<li class="entry-row">
+							{#if editingId === entry.id}
+								<MealEntryForm {entry} onClose={() => change(() => {})} />
+							{:else}
+								<MealEntryRow
+									{entry}
+									onEdit={() => {
+										resetForms();
+										editingId = entry.id;
+									}}
+									onRemove={() => change(() => mealStore.remove(entry.id))}
+								/>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
+			{#if form === 'carbs'}
+				<CarbsForm onAdded={() => change(() => {})} onCancel={() => change(() => {})} />
+			{:else if form === 'save' && hasCurrentMeal}
+				<SaveMealForm
+					onSaved={() => change(() => {}).then(() => (justSaved = true))}
+					onCancel={() => change(() => {})}
+				/>
+			{:else}
+				<div class="tools">
+					{#if !mealStore.stale}
+						<button
+							type="button"
+							class="tool add-food"
+							onclick={() => {
+								mealStore.dismissUndo();
+								onAddFood();
+							}}
+						>
+							<Plus size={16} aria-hidden="true" />
+							{t('Lebensmittel hinzufügen')}
+						</button>
+						<button type="button" class="tool" onclick={() => openForm('carbs')}>
+							<Plus size={16} aria-hidden="true" />
+							{t('KH direkt eingeben')}
+						</button>
+					{/if}
+					{#if hasCurrentMeal}
+						<button
+							type="button"
+							class="tool"
+							data-testid="saved-meal-open-save"
+							onclick={() => openForm('save')}
+						>
+							<BookmarkPlus size={16} aria-hidden="true" />
+							{t('Mahlzeit speichern')}
+						</button>
+					{/if}
+					{#if mealStore.history.length > 0}
+						<button type="button" class="tool" onclick={() => change(() => (showHistory = true))}>
+							<History size={16} aria-hidden="true" />
+							{t('Verlauf')}
+						</button>
+					{/if}
+				</div>
+				{#if justSaved}
+					<p class="saved-notice" role="status" data-testid="saved-meal-saved-notice">
+						{t('Gespeichert')}
+					</p>
+				{/if}
+			{/if}
+		{/if}
+	</div>
 </BottomSheet>
 
 <style>
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.body:focus {
+		outline: none;
+	}
+
 	.empty-state {
 		padding: 36px 0;
 		text-align: center;
@@ -254,7 +257,6 @@
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
-		color: var(--sheet-text);
 	}
 
 	.total-number {
@@ -264,16 +266,21 @@
 		line-height: 1.02;
 	}
 
+	.total-estimate {
+		font-size: 1.5rem;
+		color: var(--sheet-text-muted);
+	}
+
 	.total-unit {
 		font-size: 1.1rem;
 		font-weight: 700;
-		color: var(--accent);
+		color: var(--accent-strong);
 	}
 
 	.total-meta {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: 0 6px;
 		font-size: 0.84rem;
 		color: var(--sheet-text-muted);
 	}
@@ -282,185 +289,78 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: flex;
-		flex-direction: column;
 		border-top: 1px solid var(--sheet-hairline);
 	}
 
 	.entry-row {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		padding: 12px 0;
+		gap: 4px;
+		padding: 4px 0;
 		border-bottom: 1px solid var(--sheet-hairline);
 	}
 
-	.entry-info {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.entry-name {
-		font-size: 0.94rem;
-		font-weight: 600;
-		color: var(--sheet-text);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.entry-variant {
-		font-weight: 400;
-		color: var(--sheet-text-muted);
-	}
-
-	.entry-sub {
-		font-size: 0.79rem;
-		color: var(--sheet-text-muted);
-		margin-top: 2px;
-	}
-
-	.entry-right {
+	.tools {
 		display: flex;
-		align-items: center;
+		flex-wrap: wrap;
 		gap: 8px;
-		flex-shrink: 0;
 	}
 
-	.entry-value {
-		font-size: 0.94rem;
-		font-weight: 600;
-		color: var(--sheet-text);
-		white-space: nowrap;
-	}
-
-	.icon-delete {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 34px;
-		height: 34px;
-		border-radius: var(--radius-slot);
-		color: var(--sheet-text-muted);
-	}
-
-	.icon-delete:hover {
-		background: rgba(180, 35, 24, 0.08);
-		color: var(--danger);
-	}
-
-	.save-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-	}
-
-	.save-trigger-btn {
+	.tool {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		min-height: 38px;
+		min-height: 44px;
 		padding: 0 12px;
 		border-radius: 12px;
 		background: var(--sheet-surface);
 		border: 1px solid var(--sheet-hairline);
-		color: var(--sheet-text);
 		font-size: 0.86rem;
 		font-weight: 500;
 	}
 
-	.save-trigger-btn:hover {
-		background: rgba(27, 35, 38, 0.06);
+	.add-food {
+		flex: 1 1 100%;
+		justify-content: center;
+		border-color: var(--accent);
+		color: var(--accent-strong);
+		font-weight: 600;
+	}
+
+	.back {
+		align-self: flex-start;
 	}
 
 	.saved-notice {
 		font-size: 0.84rem;
 		font-weight: 600;
-		color: var(--accent);
+		color: var(--accent-strong);
 	}
 
-	.save-form {
+	.footer-actions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
+		justify-content: space-between;
 		gap: 8px;
 	}
 
-	.save-input {
-		flex: 1 1 160px;
-		min-width: 0;
-		min-height: 40px;
-		padding: 0 12px;
-		border-radius: 12px;
-		background: #ffffff;
-		border: 1px solid var(--sheet-hairline);
-		font-size: 16px;
-		color: var(--sheet-text);
-	}
-
-	.save-input:focus {
-		outline: none;
-		border-color: var(--accent);
-	}
-
-	.save-submit-btn,
-	.save-cancel-btn {
-		min-height: 40px;
-		padding: 0 13px;
-		border-radius: 12px;
-		font-size: 0.86rem;
-		font-weight: 600;
-		white-space: nowrap;
-	}
-
-	.save-submit-btn {
-		background: var(--accent);
-		color: var(--accent-text);
-	}
-
-	.save-cancel-btn {
-		background: var(--sheet-surface);
-		border: 1px solid var(--sheet-hairline);
-		color: var(--sheet-text-muted);
-	}
-
-	.save-error {
-		font-size: 0.82rem;
-		color: var(--danger);
-	}
-
-	.sheet-footer-actions {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding-top: 4px;
-	}
-
-	.clear-btn {
+	.clear-btn,
+	.finish-btn {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		min-height: 40px;
+		min-height: 46px;
 		padding: 0 12px;
-		border-radius: 12px;
-		font-size: 0.86rem;
-		font-weight: 500;
+		border-radius: 14px;
+		font-size: 0.9rem;
+		font-weight: 600;
 		color: var(--danger);
 	}
 
-	.clear-btn:hover {
-		background: rgba(180, 35, 24, 0.07);
-	}
-
-	.done-btn {
-		min-height: 46px;
+	.finish-btn {
 		padding: 0 22px;
-		border-radius: 14px;
 		background: var(--accent);
 		color: var(--accent-text);
-		font-size: 0.94rem;
-		font-weight: 600;
 	}
 </style>

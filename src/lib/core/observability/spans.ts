@@ -1,3 +1,4 @@
+import { round1 } from '../be/calculator.ts';
 import type { PerfSpan, SpanSummaryEntry } from '../../types/index.ts';
 
 const MAX_SPANS = 100;
@@ -17,10 +18,6 @@ function nowMs(): number {
     return performance.now();
   }
   return Date.now();
-}
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
 }
 
 function safeMark(name: string): void {

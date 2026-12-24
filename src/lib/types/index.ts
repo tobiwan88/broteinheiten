@@ -10,13 +10,13 @@ export type FoodCategory =
 
 export type AnalysisMode = 'auto' | 'label' | 'food';
 
-export type VisionModelVariant = 'int8' | 'fp32';
-
 export type ExecutionBackend = 'wasm' | 'webgpu';
 
 export type RouteTarget = 'barcode' | 'label' | 'food';
 
 export type UnitMode = 'BE' | 'KE';
+
+export type AmountUnit = 'g' | 'ml';
 
 export type FoodPackId = 'de-core' | 'de-auswaerts' | 'east-europe';
 
@@ -46,6 +46,8 @@ export interface FoodVariant {
 export interface FoodItem {
   id: string;
   nameDe: string;
+  /** Official English name of a BLS entry, shown where no translation of `nameDe` exists */
+  nameEn?: string;
   aliasesDe?: string[];
   pack: FoodPackId;
   category: FoodCategory;
@@ -75,16 +77,23 @@ export interface BlsEntry {
 export interface BarcodeResult {
   barcode: string;
   format?: string;
+  /** 'offline': no connection or no answer in time. 'error': the service answered, but unusably. */
   source: 'openfoodfacts' | 'not-found' | 'offline' | 'error';
   productName?: string;
   brands?: string;
   imageUrl?: string;
   servingSizeText?: string;
+  /** Serving size in `unit` */
   servingGrams?: number;
+  /** What `khPer100g` refers to: 100 g or, for drinks, 100 ml */
+  unit?: AmountUnit;
+  /** Product page of the source, for naming it next to its values */
+  sourceUrl?: string;
+  /** The source has a carb value, but it contradicts its own sugar or energy value */
+  implausible?: true;
   khPer100g?: number;
   sugarPer100g?: number;
   khPerServing?: number;
-  error?: string;
   lookupMs: number;
 }
 
@@ -96,12 +105,14 @@ export interface ParsedIngredients {
 
 export interface OcrNutritionResult {
   rawText: string;
-  engine: 'tesseract-fast' | 'paddleocr-v5';
   khPer100g?: number;
   sugarPer100g?: number;
   fiberPer100g?: number;
   kcalPer100g?: number;
+  /** Serving size in `servingUnit` */
   servingGrams?: number;
+  /** Set exactly when `servingGrams` is set */
+  servingUnit?: AmountUnit;
   khPerServing?: number;
   isLiquid?: boolean;
   confidence?: number;
@@ -109,6 +120,8 @@ export interface OcrNutritionResult {
   warnings: string[];
   ingredients?: ParsedIngredients;
   matchedFoods?: FoodItem[];
+  imageWidth: number;
+  imageHeight: number;
   elapsedMs: number;
 }
 
@@ -130,18 +143,12 @@ export interface PrecheckSignals {
 }
 
 export interface PrecheckResult {
-  recommendedRoute: RouteTarget;
+  recommendedRoute: 'label' | 'food';
   /** Score from 0 (loose food item) to 1 (nutrition label/text) */
   labelScore: number;
   /** True when the heuristic is uncertain (e.g. 0.30..0.70) and needs anchor verification */
   isGrayZone: boolean;
-  reason: string;
   signals: PrecheckSignals;
-  barcodeDetected?: string;
-  anchorScores?: {
-    labelSimilarity: number;
-    foodSimilarity: number;
-  };
   elapsedMs: number;
 }
 
@@ -151,7 +158,6 @@ export interface BenchmarkRun {
   route: RouteTarget | 'anchor';
   requestedMode: AnalysisMode;
   backend: ExecutionBackend;
-  modelVariant?: VisionModelVariant;
   modelDownloadMs?: number;
   coldStartMs?: number;
   warmStartMs?: number;
@@ -187,8 +193,14 @@ export interface MealEntry {
   id: string;
   timestamp: string;
   name: string;
-  source: 'barcode' | 'ocr' | 'vision' | 'manual';
+  /** See `FoodItem.nameEn`; dropped when the user renames the entry */
+  nameEn?: string;
+  /** 'carbs' is a direct "x g carbs" entry without a food: grams = carbs, khPer100g = 100 */
+  source: 'barcode' | 'ocr' | 'vision' | 'manual' | 'carbs';
+  /** Amount in `unit` */
   grams: number;
+  /** Optional on input; stores fill it in */
+  unit?: AmountUnit;
   khPer100g: number;
   sugarPer100g?: number;
   carbsGrams: number;
@@ -200,6 +212,21 @@ export interface MealEntry {
   portionLabel?: string;
   barcode?: string;
   confidence?: number;
+}
+
+export type StoredMealEntry = MealEntry & { unit: AmountUnit };
+
+export interface MealTotals {
+  carbsGrams: number;
+  be: number;
+  ke: number;
+}
+
+export interface FinishedMeal extends MealTotals {
+  id: string;
+  /** When the last item was added (ISO) */
+  date: string;
+  entries: StoredMealEntry[];
 }
 
 export interface FoodEmbeddingsFile {
@@ -283,8 +310,14 @@ export type ConfirmationSubject =
       source: 'barcode' | 'ocr';
       khPer100g: number;
       sugarPer100g?: number;
+      /** Serving size in `servingUnit` */
       servingGrams?: number;
+      servingUnit?: AmountUnit;
       isLiquid?: boolean;
       barcode?: string;
       imageUrl?: string;
+      /** Page of the database the values come from; missing for values read off a label */
+      sourceUrl?: string;
+      /** The database has a carb value that contradicts itself and is therefore not shown */
+      implausible?: true;
     };

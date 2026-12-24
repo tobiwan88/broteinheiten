@@ -14,9 +14,12 @@ export const customFoodMessages: Record<string, readonly [string, string]> = {
 		'Please enter carbs between 0 and 100 g.',
 		'Введите углеводы от 0 до 100 г.',
 	],
-	'Bitte eine gültige Portion in Gramm eingeben.': [
-		'Please enter a valid portion in grams.',
-		'Введите корректную порцию в граммах.',
+	'KH pro 100 ml': ['Carbs per 100 ml', 'Углеводы на 100 мл'],
+	'Portion (ml)': ['Portion (ml)', 'Порция (мл)'],
+	'Einheit': ['Unit', 'Единица'],
+	'Bitte eine gültige Portion eingeben.': [
+		'Please enter a valid portion.',
+		'Введите корректную порцию.',
 	],
 	'Eigenes Lebensmittel löschen': ['Delete custom food', 'Удалить свой продукт'],
 };

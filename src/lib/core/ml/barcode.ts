@@ -11,7 +11,9 @@ const SUPPORTED_FORMATS: BarcodeFormat[] = ['ean_13', 'ean_8', 'upc_a', 'upc_e']
 const MAX_SCAN_DIMENSION = 960;
 const PROXY_TIMEOUT_MS = 3500;
 const OFF_TIMEOUT_MS = 5000;
-const BARCODE_CACHE_KEY = 'broteinheiten.barcodes.v1';
+// v1 holds values without plausibility check and unit
+const BARCODE_CACHE_KEY = 'broteinheiten.barcodes.v2';
+const OLD_BARCODE_CACHE_KEY = 'broteinheiten.barcodes.v1';
 const BARCODE_CACHE_MAX_ENTRIES = 100;
 const BARCODE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -38,6 +40,7 @@ function readBarcodeCache(): BarcodeCacheMap {
 function writeBarcodeCache(cache: BarcodeCacheMap): void {
   try {
     if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(OLD_BARCODE_CACHE_KEY);
     localStorage.setItem(BARCODE_CACHE_KEY, JSON.stringify(cache));
   } catch {
     // Ignore quota/private mode storage errors
@@ -154,7 +157,6 @@ function makeOfflineResult(barcode: string, format: string | undefined, startedA
     barcode,
     format,
     source: 'offline',
-    error: 'Keine Internetverbindung für Open Food Facts Abfrage.',
     lookupMs: Math.round(performance.now() - startedAt),
   };
 }
@@ -201,17 +203,10 @@ async function lookupViaApi(
     const data = (await response.json()) as Partial<BarcodeResult>;
     if (data.source === 'openfoodfacts' || data.source === 'not-found') {
       return {
+        ...data,
         barcode: data.barcode ?? barcode,
         format,
         source: data.source,
-        productName: data.productName,
-        brands: data.brands,
-        imageUrl: data.imageUrl,
-        servingSizeText: data.servingSizeText,
-        servingGrams: data.servingGrams,
-        khPer100g: data.khPer100g,
-        sugarPer100g: data.sugarPer100g,
-        khPerServing: data.khPerServing,
         lookupMs: Math.round(performance.now() - startedAt),
       };
     }
@@ -239,7 +234,6 @@ export async function lookupBarcode(
       barcode: normalizedBarcode,
       format,
       source: 'error',
-      error: 'Kein gültiger Barcode.',
       lookupMs: Math.round(performance.now() - startedAt),
     };
   }
@@ -295,7 +289,6 @@ export async function lookupBarcode(
         barcode: normalizedBarcode,
         format,
         source: 'error',
-        error: `Open Food Facts HTTP ${response.status}`,
         lookupMs: Math.round(performance.now() - startedAt),
       };
     }
@@ -310,24 +303,16 @@ export async function lookupBarcode(
     }
     return normalized;
   } catch (err) {
-    if (isBrowserOffline()) {
-      return getOfflineFallback(normalizedBarcode, format, startedAt);
+    // An answer that is not JSON; everything else is a failed or timed-out connection
+    if (err instanceof SyntaxError) {
+      return {
+        barcode: normalizedBarcode,
+        format,
+        source: 'error',
+        lookupMs: Math.round(performance.now() - startedAt),
+      };
     }
-
-    const isAbort = err instanceof Error && err.name === 'AbortError';
-    const isOffline = !isAbort && err instanceof TypeError;
-
-    return {
-      barcode: normalizedBarcode,
-      format,
-      source: isOffline ? 'offline' : 'error',
-      error: isAbort
-        ? `Zeitüberschreitung bei Open Food Facts (${Math.round(OFF_TIMEOUT_MS / 1000)} s).`
-        : err instanceof Error
-          ? err.message
-          : 'Unbekannter Fehler bei der Barcode-Abfrage.',
-      lookupMs: Math.round(performance.now() - startedAt),
-    };
+    return getOfflineFallback(normalizedBarcode, format, startedAt);
   } finally {
     cleanup();
   }

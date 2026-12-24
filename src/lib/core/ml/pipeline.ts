@@ -5,486 +5,215 @@ import type {
   ExecutionBackend,
   FoodPackId,
   OcrNutritionResult,
-  PrecheckResult,
   RouteTarget,
   VisionCandidate,
-  VisionModelVariant,
 } from '../../types/index.ts';
 import { DEFAULT_ENABLED_PACKS, normalizeEnabledPacks } from '../catalog/foods.ts';
+import { createId } from '../id.ts';
 import { markInferenceEnd, markInferenceStart, recordBenchmark } from '../observability/diagnostics.ts';
 import { startSpan } from '../observability/spans.ts';
+import { runExclusiveOcr, runExclusiveVision, type OnProgress } from './exclusive.ts';
 import { runPrecheck } from './precheck.ts';
-import { prepareVisionModel, runLiveVisionFrame, runVision, terminateVisionWorker } from './vision.ts';
 
-let ocrModulePromise: Promise<typeof import('./ocr.ts')> | null = null;
-
-function loadOcrModule(): Promise<typeof import('./ocr.ts')> {
-  if (!ocrModulePromise) {
-    ocrModulePromise = import('./ocr.ts').catch((err) => {
-      ocrModulePromise = null;
-      throw err;
-    });
-  }
-  return ocrModulePromise;
-}
-
-async function terminateOcrIfLoaded(): Promise<void> {
-  if (!ocrModulePromise) return;
-  const mod = await ocrModulePromise.catch(() => null);
-  if (mod) {
-    await mod.terminateOcrWorker();
-  }
-}
-
-let mlQueue: Promise<void> = Promise.resolve();
-
-function enqueueExclusiveMl<T>(task: () => Promise<T>): Promise<T> {
-  const next = mlQueue.then(task, task);
-  mlQueue = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
-}
-
-// Live frames and offline setup may sit on a 43 MB model download. A text scan
-// must not wait for that: it stops the running task and skips the queued ones.
-let ocrRequests = 0;
-let preemptibleRunning = false;
-
-function enqueuePreemptibleMl<T>(task: () => Promise<T>, skipped: () => T): Promise<T> {
-  const seenOcrRequests = ocrRequests;
-  return enqueueExclusiveMl(async () => {
-    await terminateOcrIfLoaded();
-    if (seenOcrRequests !== ocrRequests) return skipped();
-    preemptibleRunning = true;
-    try {
-      return await task();
-    } finally {
-      preemptibleRunning = false;
-    }
-  });
-}
-
-export function prepareOfflineModel(onProgress: (progress: number) => void): Promise<void> {
-  return enqueuePreemptibleMl(
-    () => prepareVisionModel(onProgress),
-    () => {
-      throw new Error('Vision-Worker wurde beendet.');
-    }
-  );
-}
-
-export function runExclusiveLiveFrame(...args: Parameters<typeof runLiveVisionFrame>) {
-  return enqueuePreemptibleMl(
-    () => runLiveVisionFrame(...args),
-    () => null
-  );
-}
-
-function runExclusiveVision(
-  file: Blob,
-  options: { variant: VisionModelVariant; backend: ExecutionBackend; enabledPacks: FoodPackId[] },
-  onProgress?: (p: AnalysisProgress) => void
-) {
-  return enqueueExclusiveMl(async () => {
-    // Never keep OCR and Vision WASM heaps alive simultaneously on iOS Safari
-    await terminateOcrIfLoaded();
-    return runVision(file, options, (vp) => onProgress?.(vp));
-  });
-}
-
-function runExclusiveOcr(
-  file: Blob,
-  includeRussian: boolean,
-  onProgress?: (p: AnalysisProgress) => void
-): Promise<OcrNutritionResult> {
-  ocrRequests += 1;
-  if (preemptibleRunning) terminateVisionWorker();
-  return enqueueExclusiveMl(async () => {
-    // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
-    terminateVisionWorker();
-    const { runOcr } = await loadOcrModule();
-    return runOcr(
-      file,
-      (p) =>
-        onProgress?.({
-          stage: 'ocr',
-          message: `Lese Text… ${Math.round(p * 100)} %`,
-          progress: p,
-        }),
-      includeRussian
-    );
-  });
-}
+export { releaseMlResources, type AnalysisProgress } from './exclusive.ts';
 
 const ANCHOR_LABEL_MARGIN = 0.03;
 
 export interface AnalysisOptions {
   mode: AnalysisMode;
-  visionVariant: VisionModelVariant;
   backend: ExecutionBackend;
   enabledPacks?: FoodPackId[];
   ocrRussian?: boolean;
 }
 
-export interface AnalysisProgress {
-  stage: 'barcode' | 'precheck' | 'download' | 'ocr' | 'vision' | 'done';
-  message: string;
-  progress?: number;
-}
-
 export interface AnalysisResult {
   route: RouteTarget;
-  precheck: PrecheckResult;
+  /** Also set next to `ocr` when the barcode had no carb value */
   barcode?: BarcodeResult;
   ocr?: OcrNutritionResult;
   vision?: VisionCandidate[];
-  benchmark: BenchmarkRun;
 }
 
-function createBenchmarkId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
+type Metrics = Omit<BenchmarkRun, 'id' | 'timestamp' | 'totalMs' | 'notes' | 'error'> & {
+  startedAt: number;
+  notes: string[];
+};
 
-function makeSyntheticPrecheck(
-  recommendedRoute: RouteTarget,
-  reason: string,
-  elapsedMs = 0,
-  barcodeDetected?: string
-): PrecheckResult {
+function startMetrics(
+  route: RouteTarget,
+  requestedMode: AnalysisMode,
+  backend: ExecutionBackend
+): Metrics {
   return {
-    recommendedRoute,
-    labelScore: recommendedRoute === 'food' ? 0 : 1,
-    isGrayZone: false,
-    reason,
-    signals: {
-      edgeDensity: 0,
-      meanSaturation: 0,
-      projectionPeriodicity: 0,
-      blobUniformity: 0,
-    },
-    barcodeDetected,
-    elapsedMs,
+    route,
+    requestedMode,
+    backend,
+    preprocessMs: 0,
+    inferenceMs: 0,
+    imageWidth: 0,
+    imageHeight: 0,
+    startedAt: performance.now(),
+    notes: [],
   };
 }
 
-async function readImageDimensions(file: Blob): Promise<{ width: number; height: number }> {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bitmap = await createImageBitmap(file);
-      try {
-        return { width: bitmap.width, height: bitmap.height };
-      } finally {
-        bitmap.close();
-      }
-    } catch {
-      return { width: 0, height: 0 };
-    }
+function record({ startedAt, notes, ...metrics }: Metrics, error?: unknown): void {
+  recordBenchmark({
+    ...metrics,
+    id: createId('run'),
+    timestamp: new Date().toISOString(),
+    totalMs: Math.round(performance.now() - startedAt),
+    notes: notes.join(' · ') || undefined,
+    error: error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+  });
+}
+
+interface Scan {
+  file: Blob;
+  options: AnalysisOptions;
+  metrics: Metrics;
+  onProgress?: OnProgress;
+}
+
+async function readBarcode({ file, metrics, onProgress }: Scan): Promise<BarcodeResult | undefined> {
+  onProgress?.({ message: 'Suche nach Barcode…' });
+  const startedAt = performance.now();
+  const span = startSpan('pipeline.barcode');
+  try {
+    const { scanBarcodeAndLookup } = await import('./barcode.ts');
+    const barcode = await scanBarcodeAndLookup(file);
+    if (!barcode) return undefined;
+    metrics.inferenceMs += Math.round(performance.now() - startedAt);
+    metrics.notes.push(`Barcode ${barcode.barcode} (${barcode.source})`);
+    return barcode;
+  } finally {
+    span.end();
   }
-  return { width: 0, height: 0 };
+}
+
+async function readLabel({ file, options, metrics, onProgress }: Scan): Promise<OcrNutritionResult> {
+  const includeRussian = options.ocrRussian ?? false;
+  onProgress?.({ message: 'Lese Nährwerttabelle…', progress: 0 });
+  const span = startSpan('pipeline.ocr', { includeRussian });
+  const ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => span.end());
+  metrics.inferenceMs += ocr.elapsedMs;
+  metrics.imageWidth = ocr.imageWidth;
+  metrics.imageHeight = ocr.imageHeight;
+  if (includeRussian) metrics.notes.push('OCR: deu+eng+rus');
+  return ocr;
+}
+
+async function recognizeFood({ file, options, metrics, onProgress }: Scan) {
+  onProgress?.({ message: 'Erkenne Lebensmittel…' });
+  const span = startSpan('pipeline.vision', { backend: options.backend });
+  const vision = await runExclusiveVision(
+    file,
+    {
+      backend: options.backend,
+      enabledPacks: normalizeEnabledPacks(options.enabledPacks ?? DEFAULT_ENABLED_PACKS),
+    },
+    onProgress
+  ).finally(() => span.end());
+  metrics.backend = vision.actualBackend;
+  metrics.modelDownloadMs = vision.modelDownloadMs || undefined;
+  metrics.coldStartMs = vision.coldStartMs;
+  metrics.warmStartMs = vision.warmStartMs;
+  metrics.preprocessMs += vision.preprocessMs;
+  metrics.inferenceMs += vision.inferenceMs;
+  metrics.imageWidth = vision.imageWidth;
+  metrics.imageHeight = vision.imageHeight;
+  if (vision.fallbackReason) metrics.notes.push(vision.fallbackReason);
+  if (vision.fromCache) metrics.notes.push('Modell aus Cache');
+  return vision;
 }
 
 /**
- * Haupt-Analyse-Pipeline mit iOS-sicherer Kaskade:
- * - auto: Barcode -> Canvas-Precheck -> (klares Label: OCR | klares Food: Vision | Grauzone: Vision-Anchor -> ggf. OCR)
- * - label: Barcode -> OCR
+ * iOS-sichere Kaskade:
  * - food: Vision
+ * - label: Barcode -> OCR
+ * - auto: Barcode -> Canvas-Precheck -> (klares Label: OCR | klares Food: Vision | Grauzone: Vision-Anchor -> ggf. OCR)
  */
+async function runCascade(scan: Scan): Promise<AnalysisResult> {
+  const { mode } = scan.options;
+  const { notes } = scan.metrics;
+  if (mode === 'food') {
+    return { route: 'food', vision: (await recognizeFood(scan)).candidates };
+  }
+
+  const barcode = await readBarcode(scan);
+  if (barcode?.khPer100g !== undefined) return { route: 'barcode', barcode };
+  if (barcode) {
+    // A barcode means packaging: the label may have the values the lookup did not
+    try {
+      return { route: 'label', barcode, ocr: await readLabel(scan) };
+    } catch (err) {
+      notes.push(`OCR fehlgeschlagen (${err instanceof Error ? err.message : String(err)})`);
+      return { route: 'barcode', barcode };
+    }
+  }
+  if (mode === 'label') return { route: 'label', ocr: await readLabel(scan) };
+
+  scan.onProgress?.({ message: 'Prüfe Bildtyp…' });
+  const span = startSpan('pipeline.precheck');
+  const precheck = await runPrecheck(scan.file).finally(() => span.end());
+  scan.metrics.preprocessMs += precheck.elapsedMs;
+  notes.push(`Precheck ${precheck.recommendedRoute} (${precheck.labelScore})`);
+  if (!precheck.isGrayZone && precheck.recommendedRoute === 'label') {
+    return { route: 'label', ocr: await readLabel(scan) };
+  }
+
+  const { candidates, anchorScores } = await recognizeFood(scan);
+  if (precheck.isGrayZone) {
+    const { labelSimilarity, foodSimilarity } = anchorScores;
+    const isLabel = labelSimilarity > foodSimilarity + ANCHOR_LABEL_MARGIN;
+    notes.push(
+      `Grauzone: ${isLabel ? 'Etikett' : 'Essen'} (${labelSimilarity.toFixed(3)} vs ${foodSimilarity.toFixed(3)})`
+    );
+    if (isLabel) {
+      try {
+        return { route: 'label', ocr: await readLabel(scan) };
+      } catch (err) {
+        notes.push(`OCR fehlgeschlagen (${err instanceof Error ? err.message : String(err)})`);
+      }
+    }
+  }
+  return { route: 'food', vision: candidates };
+}
+
 export async function analyzeImage(
   file: Blob,
   options: AnalysisOptions,
-  onProgress?: (p: AnalysisProgress) => void
+  onProgress?: OnProgress
 ): Promise<AnalysisResult> {
-  const startedAt = performance.now();
-  const enabledPacks = normalizeEnabledPacks(options.enabledPacks ?? DEFAULT_ENABLED_PACKS);
-  const includeRussian = options.ocrRussian ?? false;
-  const label = `analyze:${options.mode}:${options.visionVariant}:${options.backend}`;
-  const crashToken = markInferenceStart(label);
-  const totalSpan = startSpan('pipeline.total', {
-    mode: options.mode,
-    variant: options.visionVariant,
-    backend: options.backend,
-  });
-
-  let route: RouteTarget = options.mode === 'food' ? 'food' : 'label';
-  let actualBackend: ExecutionBackend = options.backend;
-  let modelVariant: VisionModelVariant | undefined =
-    options.mode === 'food' ? options.visionVariant : undefined;
-  let modelDownloadMs: number | undefined;
-  let coldStartMs: number | undefined;
-  let warmStartMs: number | undefined;
-  let preprocessMs = 0;
-  let inferenceMs = 0;
-  let imageWidth = 0;
-  let imageHeight = 0;
-  const notes: string[] = [];
-
+  const { mode, backend } = options;
+  const metrics = startMetrics(mode === 'food' ? 'food' : 'label', mode, backend);
+  const crashToken = markInferenceStart(`analyze:${mode}:${backend}`);
+  const span = startSpan('pipeline.total', { mode, backend });
   try {
-    let barcode: BarcodeResult | undefined;
-    let ocr: OcrNutritionResult | undefined;
-    let vision: VisionCandidate[] | undefined;
-    let precheck: PrecheckResult;
-
-    // ─── MODE: FOOD ──────────────────────────────────────────────────────────
-    if (options.mode === 'food') {
-      onProgress?.({ stage: 'vision', message: 'Erkenne Lebensmittel…' });
-      const visionSpan = startSpan('pipeline.vision', {
-        variant: options.visionVariant,
-        backend: options.backend,
-      });
-      const vRes = await runExclusiveVision(
-        file,
-        { variant: options.visionVariant, backend: options.backend, enabledPacks },
-        onProgress
-      ).finally(() => visionSpan.end());
-
-      route = 'food';
-      vision = vRes.candidates;
-      actualBackend = vRes.actualBackend;
-      modelVariant = options.visionVariant;
-      modelDownloadMs = vRes.modelDownloadMs || undefined;
-      coldStartMs = vRes.coldStartMs;
-      warmStartMs = vRes.warmStartMs;
-      preprocessMs = vRes.preprocessMs;
-      inferenceMs = vRes.inferenceMs;
-      imageWidth = vRes.imageWidth;
-      imageHeight = vRes.imageHeight;
-      if (vRes.fallbackReason) notes.push(vRes.fallbackReason);
-      if (vRes.fromCache) notes.push('Modell aus Cache');
-
-      precheck = {
-        ...makeSyntheticPrecheck('food', 'Manuell als loses Lebensmittel analysiert.'),
-        anchorScores: vRes.anchorScores,
-      };
-    } else {
-      // ─── MODE: AUTO or LABEL (Barcode Pre-Check first) ─────────────────────
-      onProgress?.({ stage: 'barcode', message: 'Suche nach Barcode…' });
-      const barcodeStart = performance.now();
-      const barcodeSpan = startSpan('pipeline.barcode');
-      const { scanBarcodeAndLookup } = await import('./barcode.ts');
-      const barcodeHit = await scanBarcodeAndLookup(file).finally(() => barcodeSpan.end());
-      const barcodeElapsed = Math.round(performance.now() - barcodeStart);
-
-      if (barcodeHit) {
-        barcode = barcodeHit;
-        if (barcodeHit.khPer100g !== undefined) {
-          route = 'barcode';
-          inferenceMs = barcodeElapsed;
-          const dims = await readImageDimensions(file);
-          imageWidth = dims.width;
-          imageHeight = dims.height;
-          precheck = makeSyntheticPrecheck(
-            'barcode',
-            `Barcode erkannt (${barcodeHit.barcode}) – Daten aus Open Food Facts.`,
-            barcodeElapsed,
-            barcodeHit.barcode
-          );
-          notes.push(`Barcode ${barcodeHit.barcode} (${barcodeHit.source})`);
-
-          const benchmark: BenchmarkRun = {
-            id: createBenchmarkId(),
-            timestamp: new Date().toISOString(),
-            route,
-            requestedMode: options.mode,
-            backend: actualBackend,
-            preprocessMs,
-            inferenceMs,
-            totalMs: Math.round(performance.now() - startedAt),
-            imageWidth,
-            imageHeight,
-            notes: notes.join(' · ') || undefined,
-          };
-          recordBenchmark(benchmark);
-          totalSpan.end({ route, barcode: barcodeHit.barcode, source: barcodeHit.source });
-          onProgress?.({ stage: 'done', message: 'Fertig!', progress: 1 });
-          return { route, precheck, barcode, benchmark };
-        }
-        notes.push(`Barcode ${barcodeHit.barcode} erkannt (${barcodeHit.source})`);
-      }
-
-      if (options.mode === 'label') {
-        onProgress?.({ stage: 'ocr', message: 'Lese Nährwerttabelle…', progress: 0 });
-        precheck = makeSyntheticPrecheck(
-          'label',
-          'Manuell als Etikett / Nährwerttabelle analysiert.',
-          barcodeElapsed,
-          barcode?.barcode
-        );
-        const ocrSpan = startSpan('pipeline.ocr', { includeRussian });
-        ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => ocrSpan.end());
-        if (includeRussian) notes.push('OCR: deu+eng+rus');
-        route = 'label';
-        inferenceMs = ocr.elapsedMs;
-        const dims = await readImageDimensions(file);
-        imageWidth = dims.width;
-        imageHeight = dims.height;
-      } else {
-        // ─── MODE: AUTO (Heuristic + optional Anchor check) ─────────────────
-        onProgress?.({ stage: 'precheck', message: 'Prüfe Bildtyp…' });
-        const precheckSpan = startSpan('pipeline.precheck');
-        precheck = await runPrecheck(file).finally(() => precheckSpan.end());
-        if (barcode?.barcode) {
-          precheck.barcodeDetected = barcode.barcode;
-        }
-        preprocessMs = precheck.elapsedMs;
-
-        if (!precheck.isGrayZone && precheck.recommendedRoute === 'label') {
-          onProgress?.({ stage: 'ocr', message: 'Lese Nährwerttabelle…', progress: 0 });
-          const ocrSpan = startSpan('pipeline.ocr', { includeRussian });
-          ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => ocrSpan.end());
-          if (includeRussian) notes.push('OCR: deu+eng+rus');
-          route = 'label';
-          inferenceMs = ocr.elapsedMs;
-          const dims = await readImageDimensions(file);
-          imageWidth = dims.width;
-          imageHeight = dims.height;
-          notes.push(`Precheck label (${precheck.labelScore})`);
-        } else {
-          // Clear food OR gray zone -> run Vision (reuses embeddings for anchor check)
-          onProgress?.({ stage: 'vision', message: 'Erkenne Lebensmittel…' });
-          const visionSpan = startSpan('pipeline.vision', {
-            variant: options.visionVariant,
-            backend: options.backend,
-          });
-          const vRes = await runExclusiveVision(
-            file,
-            { variant: options.visionVariant, backend: options.backend, enabledPacks },
-            onProgress
-          ).finally(() => visionSpan.end());
-
-          actualBackend = vRes.actualBackend;
-          modelVariant = options.visionVariant;
-          modelDownloadMs = vRes.modelDownloadMs || undefined;
-          coldStartMs = vRes.coldStartMs;
-          warmStartMs = vRes.warmStartMs;
-          preprocessMs += vRes.preprocessMs;
-          inferenceMs = vRes.inferenceMs;
-          imageWidth = vRes.imageWidth;
-          imageHeight = vRes.imageHeight;
-          precheck.anchorScores = vRes.anchorScores;
-          if (vRes.fallbackReason) notes.push(vRes.fallbackReason);
-          if (vRes.fromCache) notes.push('Modell aus Cache');
-
-          const labelWinsAnchor =
-            precheck.isGrayZone &&
-            vRes.anchorScores.labelSimilarity >
-              vRes.anchorScores.foodSimilarity + ANCHOR_LABEL_MARGIN;
-
-          if (labelWinsAnchor) {
-            notes.push(
-              `Grauzone → Anchor wählt Etikett (${vRes.anchorScores.labelSimilarity.toFixed(
-                3
-              )} vs ${vRes.anchorScores.foodSimilarity.toFixed(3)})`
-            );
-            precheck.recommendedRoute = 'label';
-            precheck.reason =
-              'Grauzone durch Vision-Anchor als Nährwert-Etikett eingestuft.';
-            onProgress?.({ stage: 'ocr', message: 'Lese Nährwerttabelle…', progress: 0 });
-            try {
-              const ocrSpan = startSpan('pipeline.ocr', { includeRussian, fromGrayZone: true });
-              ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() =>
-                ocrSpan.end()
-              );
-              if (includeRussian) notes.push('OCR: deu+eng+rus');
-              route = 'label';
-              inferenceMs += ocr.elapsedMs;
-              vision = vRes.candidates;
-            } catch (ocrErr) {
-              const reason =
-                ocrErr instanceof Error ? ocrErr.message : 'Unbekannter OCR-Fehler';
-              notes.push(`OCR fehlgeschlagen (${reason}) – Fallback auf Vision-Kandidaten`);
-              precheck.recommendedRoute = 'food';
-              precheck.reason =
-                'OCR nach Grauzonen-Prüfung fehlgeschlagen – zeige Vision-Kandidaten als Fallback.';
-              route = 'food';
-              vision = vRes.candidates;
-            }
-          } else {
-            if (precheck.isGrayZone) {
-              notes.push(
-                `Grauzone → Anchor wählt Essen (${vRes.anchorScores.foodSimilarity.toFixed(
-                  3
-                )} vs ${vRes.anchorScores.labelSimilarity.toFixed(3)})`
-              );
-              precheck.recommendedRoute = 'food';
-              precheck.reason =
-                'Grauzone durch Vision-Anchor als Lebensmittel eingestuft.';
-            } else {
-              notes.push(`Precheck food (${precheck.labelScore})`);
-            }
-            route = 'food';
-            vision = vRes.candidates;
-          }
-        }
-      }
-    }
-
-    const benchmark: BenchmarkRun = {
-      id: createBenchmarkId(),
-      timestamp: new Date().toISOString(),
-      route,
-      requestedMode: options.mode,
-      backend: actualBackend,
-      modelVariant,
-      modelDownloadMs,
-      coldStartMs,
-      warmStartMs,
-      preprocessMs,
-      inferenceMs,
-      totalMs: Math.round(performance.now() - startedAt),
-      imageWidth,
-      imageHeight,
-      notes: notes.length > 0 ? notes.join(' · ') : undefined,
-    };
-
-    recordBenchmark(benchmark);
-    totalSpan.end({ route, backend: actualBackend });
-    onProgress?.({ stage: 'done', message: 'Fertig!', progress: 1 });
-
-    return {
-      route,
-      precheck,
-      barcode,
-      ocr,
-      vision,
-      benchmark,
-    };
+    const result = await runCascade({ file, options, metrics, onProgress });
+    metrics.route = result.route;
+    record(metrics);
+    return result;
   } catch (err) {
-    const benchmark: BenchmarkRun = {
-      id: createBenchmarkId(),
-      timestamp: new Date().toISOString(),
-      route,
-      requestedMode: options.mode,
-      backend: actualBackend,
-      modelVariant,
-      modelDownloadMs,
-      coldStartMs,
-      warmStartMs,
-      preprocessMs,
-      inferenceMs,
-      totalMs: Math.round(performance.now() - startedAt),
-      imageWidth,
-      imageHeight,
-      notes: notes.length > 0 ? notes.join(' · ') : undefined,
-      error: err instanceof Error ? err.message : 'Unbekannter Analysefehler',
-    };
-    recordBenchmark(benchmark);
-    totalSpan.end({
-      route,
-      backend: actualBackend,
-      error: err instanceof Error ? err.message : 'Unbekannter Analysefehler',
-    });
+    record(metrics, err);
     throw err;
   } finally {
+    span.end({ route: metrics.route });
     markInferenceEnd(crashToken);
   }
 }
 
-/**
- * Beendet Vision- und OCR-Worker sofort, um RAM (insb. auf iOS Safari) freizugeben.
- */
-export async function releaseMlResources(): Promise<void> {
-  terminateVisionWorker();
-  await terminateOcrIfLoaded();
+/** Looks up a barcode found in the live camera image. */
+export async function analyzeBarcode(
+  code: string,
+  format: string | undefined,
+  backend: ExecutionBackend
+): Promise<AnalysisResult> {
+  const metrics = startMetrics('barcode', 'auto', backend);
+  const { lookupBarcode } = await import('./barcode.ts');
+  const barcode = await lookupBarcode(code, format);
+  metrics.inferenceMs = barcode.lookupMs;
+  metrics.notes.push(`Live-Barcode ${barcode.barcode} (${barcode.source})`);
+  record(metrics);
+  return { route: 'barcode', barcode };
 }

@@ -47,6 +47,6 @@ describe('custom portion input', () => {
     expect(parsePortionInput('1.000')).toBeNull();
     expect(parsePortionInput('1,000')).toBeNull();
     expect(parsePortionInput('1000')).toBe(1000);
-    expect(parsePortionInput('80,5')).toBe(81);
+    expect(parsePortionInput('80,5')).toBe(80.5);
   });
 });

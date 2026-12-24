@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import adapter from '@sveltejs/adapter-vercel';
@@ -92,7 +93,23 @@ function serveOrtPublicPlugin(): Plugin {
 	};
 }
 
-export default defineConfig({
+/** Content hash of the runtime files with fixed URLs, so the service worker notices updates. */
+function hashRuntimeAssets(): string {
+	const hash = createHash('sha256');
+	for (const dir of ['ort', 'wasm', 'tesseract', 'tessdata']) {
+		const absDir = path.resolve(import.meta.dirname, 'static', dir);
+		for (const name of fs.readdirSync(absDir).sort()) {
+			hash.update(`${dir}/${name}`).update(fs.readFileSync(path.join(absDir, name)));
+		}
+	}
+	return hash.digest('hex').slice(0, 16);
+}
+
+export default defineConfig(({ command }) => ({
+	define:
+		command === 'build'
+			? { __RUNTIME_ASSETS_VERSION__: JSON.stringify(hashRuntimeAssets()) }
+			: {},
 	plugins: [
 		serveOrtPublicPlugin(),
 		sveltekit({
@@ -113,4 +130,4 @@ export default defineConfig({
 		port: 5173,
 		host: true,
 	},
-});
+}));

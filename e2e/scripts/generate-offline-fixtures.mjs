@@ -132,6 +132,25 @@ const LABEL_DE_DRINK_ML_HTML = `<!doctype html>
 </body>
 </html>`;
 
+/** A second column states the serving size. Below 1280 px wide, so browsers do not resample it. */
+const LABEL_DE_SERVING_HTML = LABEL_DE_DRINK_ML_HTML.replace('width: 660px', 'width: 620px').replace(
+  /<h1>[\s\S]*<\/p>\s*<\/div>/,
+  `<h1>Nährwertinformationen</h1>
+    <table>
+      ${[
+        ['Nährwerte', 'pro 100 g', 'pro Portion (30 g)'],
+        ['Fett', '14,2 g', '4,3 g'],
+        ['Kohlenhydrate', '52,4 g', '15,7 g'],
+        ['davon Zucker', '24,2 g', '7,3 g'],
+        ['Eiweiß', '10,4 g', '3,1 g'],
+        ['Salz', '0,45 g', '0,14 g'],
+      ]
+        .map(([name, ...cells]) => `<tr${name === 'Kohlenhydrate' ? ' class="strong"' : ''}><td>${name}</td>${cells.map((cell) => `<td class="num" style="word-spacing: 0.2em">${cell}</td>`).join('')}</tr>`)
+        .join('\n      ')}
+    </table>
+  </div>`
+);
+
 const LABEL_DE_TILTED_HTML = `<!doctype html>
 <html lang="de">
 <head>
@@ -582,6 +601,7 @@ const NONFOOD_DESK_MUG_HTML = `<!doctype html>
 
 const FIXTURES = [
   { file: 'label-de-drink-ml.png', html: LABEL_DE_DRINK_ML_HTML },
+  { file: 'label-de-serving.png', html: LABEL_DE_SERVING_HTML },
   { file: 'label-de-tilted.png', html: LABEL_DE_TILTED_HTML },
   { file: 'label-de-ingredients-only.png', html: LABEL_DE_INGREDIENTS_ONLY_HTML },
   { file: 'label-ru-sefir.png', html: LABEL_RU_SEFIR_HTML },

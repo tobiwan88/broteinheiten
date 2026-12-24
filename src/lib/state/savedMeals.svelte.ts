@@ -1,147 +1,77 @@
-import { calculateBE, calculateKE } from '../core/be/calculator.ts';
-import type { MealEntry } from '../types/index.ts';
-import { isValidMealEntry, mealStore, readMealEntry } from './meal.svelte.ts';
+import { createId } from '../core/id.ts';
+import { isText, nowIso, readMealEntry } from '../core/meal/entry.ts';
+import { readList } from '../core/storage.ts';
+import type { MealEntry, StoredMealEntry } from '../types/index.ts';
+import { mealStore } from './meal.svelte.ts';
+import { PersistedState, type StorageError } from './persisted.svelte.ts';
 
-const SAVED_MEALS_STORAGE_KEY = 'broteinheiten.savedMeals.v1';
+export { getMealTotals as getSavedMealTotals } from '../core/meal/entry.ts';
+
+export const SAVED_MEALS_STORAGE_KEY = 'broteinheiten.savedMeals.v1';
 export const MAX_SAVED_MEAL_NAME_LENGTH = 60;
-
-let templateIdCounter = 0;
 
 export interface SavedMealTemplate {
 	id: string;
 	name: string;
-	entries: MealEntry[];
+	entries: StoredMealEntry[];
 	createdAt: string;
 }
 
-export interface SavedMealTotals {
-	carbsGrams: number;
-	be: number;
-	ke: number;
-}
-
-const hasBrowser = (): boolean => typeof window !== 'undefined';
-
-function createTemplateId(): string {
-	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-		return `saved-${crypto.randomUUID()}`;
-	}
-	templateIdCounter += 1;
-	return `saved-${Date.now()}-${templateIdCounter}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function snapshotEntry(entry: MealEntry): MealEntry {
+function readTemplate(raw: unknown): SavedMealTemplate | null {
+	if (!raw || typeof raw !== 'object') return null;
+	const { id, name, createdAt, entries } = raw as Record<string, unknown>;
+	if (!isText(id) || !isText(name) || typeof createdAt !== 'string') return null;
+	const list = readList(entries, readMealEntry);
+	// A partial template would load too few carbs into a meal.
+	if (!list.complete || list.value.length === 0) return null;
 	return {
-		...entry,
-		be: calculateBE(entry.carbsGrams),
-		ke: calculateKE(entry.carbsGrams),
+		id,
+		name: name.trim().slice(0, MAX_SAVED_MEAL_NAME_LENGTH),
+		createdAt,
+		entries: list.value,
 	};
-}
-
-export function getSavedMealTotals(entries: readonly MealEntry[]): SavedMealTotals {
-	const carbsGrams =
-		Math.round(entries.reduce((sum, entry) => sum + entry.carbsGrams, 0) * 10) / 10;
-	return {
-		carbsGrams,
-		be: calculateBE(carbsGrams),
-		ke: calculateKE(carbsGrams),
-	};
-}
-
-function normalizeSavedMealTemplate(value: unknown): SavedMealTemplate | null {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-	const item = value as Record<string, unknown>;
-	if (
-		typeof item.id !== 'string' ||
-		item.id.trim().length === 0 ||
-		typeof item.name !== 'string' ||
-		item.name.trim().length === 0 ||
-		typeof item.createdAt !== 'string' ||
-		!Array.isArray(item.entries) ||
-		item.entries.length === 0
-	) {
-		return null;
-	}
-
-	const entries = item.entries.map(readMealEntry);
-	if (!entries.every((entry) => entry !== null)) return null;
-
-	return {
-		id: item.id,
-		name: item.name.trim().slice(0, MAX_SAVED_MEAL_NAME_LENGTH),
-		createdAt: item.createdAt,
-		entries: entries.map(snapshotEntry),
-	};
-}
-
-function readStoredSavedMeals(): SavedMealTemplate[] {
-	if (!hasBrowser()) return [];
-	try {
-		const raw = window.localStorage.getItem(SAVED_MEALS_STORAGE_KEY);
-		if (!raw) return [];
-		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
-		const seen: Record<string, boolean> = Object.create(null);
-		const valid: SavedMealTemplate[] = [];
-		for (const item of parsed) {
-			const normalized = normalizeSavedMealTemplate(item);
-			if (!normalized || seen[normalized.id]) continue;
-			seen[normalized.id] = true;
-			valid.push(normalized);
-		}
-		return valid;
-	} catch {
-		return [];
-	}
-}
-
-function persistSavedMeals(templates: SavedMealTemplate[]): boolean {
-	try {
-		window.localStorage.setItem(SAVED_MEALS_STORAGE_KEY, JSON.stringify(templates));
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 export class SavedMealsStore {
-	templates = $state<SavedMealTemplate[]>(readStoredSavedMeals());
-	sync(key: string | null) {
-		if (key === null || key === SAVED_MEALS_STORAGE_KEY) this.templates = readStoredSavedMeals();
+	#state = new PersistedState<SavedMealTemplate[]>({
+		key: SAVED_MEALS_STORAGE_KEY,
+		empty: [],
+		read: (data) => readList(data, readTemplate),
+	});
+
+	get templates(): SavedMealTemplate[] {
+		return this.#state.current;
+	}
+	get persistError(): StorageError | null {
+		return this.#state.error;
+	}
+
+	sync(key: string | null): void {
+		this.#state.sync(key);
 	}
 
 	save(name: string, entries: readonly MealEntry[]): SavedMealTemplate | null {
-		const trimmedName = name.trim().slice(0, MAX_SAVED_MEAL_NAME_LENGTH);
-		if (!trimmedName || entries.length === 0 || !entries.every(isValidMealEntry)) {
-			return null;
-		}
-
-		const created: SavedMealTemplate = {
-			id: createTemplateId(),
-			name: trimmedName,
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain serialized timestamp
-			createdAt: new Date().toISOString(),
-			entries: entries.map(snapshotEntry),
-		};
-
-		const next = [created, ...this.templates];
-		if (!persistSavedMeals(next)) return null;
-		this.templates = next;
-		return created;
+		const created = readTemplate({
+			id: createId('saved'),
+			name,
+			createdAt: nowIso(),
+			entries,
+		});
+		if (!created) return null;
+		return this.#state.update((templates) => [created, ...templates]) ? created : null;
 	}
 
 	loadIntoMeal(id: string): number {
 		const template = this.templates.find((item) => item.id === id);
-		if (!template) return 0;
-		return mealStore.appendEntries(template.entries);
+		return template ? mealStore.appendEntries(template.entries) : 0;
 	}
 
 	remove(id: string): boolean {
-		const next = this.templates.filter((item) => item.id !== id);
-		if (next.length === this.templates.length) return false;
-		if (!persistSavedMeals(next)) return false;
-		this.templates = next;
-		return true;
+		return this.#state.update((templates) =>
+			templates.some((item) => item.id === id)
+				? templates.filter((item) => item.id !== id)
+				: templates
+		);
 	}
 }
 

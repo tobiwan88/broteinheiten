@@ -1,7 +1,7 @@
 import type { BlsEntry, FoodItem } from '../../types/index.ts';
-import { blsEntryToFoodItem, searchBlsCatalog } from '../catalog/bls.ts';
+import { blsEntryToFoodItem } from '../catalog/bls.ts';
 import { FOODS } from '../catalog/foods.ts';
-import { normalizeSearchText, scoreFuzzyMatch, tokenizeSearchText } from '../catalog/fuzzy.ts';
+import { normalizeSearchText, scoreFuzzyMatch } from '../catalog/fuzzy.ts';
 
 const BOILERPLATE_WORDS = new Set(
   [
@@ -61,19 +61,27 @@ const IGNORED_LINE_REGEX =
   /^\s*(?:zutaten(?:verzeichnis)?|ingredients|состав|kann\s+spuren|may\s+contain|может\s+содержать|mindestens\s+haltbar|best\s+before)/i;
 
 const ALPHABETIC_WORD_REGEX = /^\p{L}+$/u;
+/** Allein kein Lebensmittel: "Rote Linsen" soll nicht "Rote Grütze" finden. */
+const COLOR_WORD_REGEX = /^(?:rot|weiss|gruen|gelb|schwarz|braun|blau)(?:e[rsnm]?)?$/;
 const MAX_CANDIDATES = 40;
-const MIN_CATALOG_SCORE = 85;
+/**
+ * Nur ganze Wörter im Namenskern (ab 130) oder ganze Aliasse zählen. Wortenden (120) nicht:
+ * "Brot" auf einer Packung ist kein Beleg für "Vollkornbrot".
+ */
+const MIN_CATALOG_SCORE = 125;
+/** "Apfelsaft naturtrüb" belegt mehr als "Apfelsaft" allein. */
+const BIGRAM_BONUS = 20;
+/** Bei gleichem Treffer gewinnt der kuratierte Katalog vor BLS 4.0. */
+const CURATED_BONUS = 5;
 
 interface CandidatePhrase {
-  raw: string;
-  normalized: string;
+  text: string;
   isBigram: boolean;
 }
 
 interface ScoredMatch {
   item: FoodItem;
   score: number;
-  normalizedName: string;
 }
 
 function extractCandidates(rawText: string): CandidatePhrase[] {
@@ -83,8 +91,9 @@ function extractCandidates(rawText: string): CandidatePhrase[] {
   const pushCandidate = (raw: string, isBigram: boolean) => {
     const normalized = normalizeSearchText(raw);
     if (!normalized || seen.has(normalized)) return;
+    if (!isBigram && COLOR_WORD_REGEX.test(normalized)) return;
     seen.add(normalized);
-    candidates.push({ raw, normalized, isBigram });
+    candidates.push({ text: normalized, isBigram });
   };
 
   const lines = rawText.split(/\r?\n/);
@@ -134,102 +143,51 @@ function extractCandidates(rawText: string): CandidatePhrase[] {
   return candidates;
 }
 
-function scoreBlsCandidate(candidate: CandidatePhrase, entry: BlsEntry): number {
-  const normName = normalizeSearchText(entry.nameDe);
-  const nameTokens = tokenizeSearchText(normName);
-  const query = candidate.normalized;
-
-  if (normName === query) {
-    return candidate.isBigram ? 1020 : 1000;
-  }
-
-  if (candidate.isBigram) {
-    if (normName.startsWith(`${query} `)) return 960;
-    if (normName.includes(` ${query} `) || normName.endsWith(` ${query}`)) return 900;
-    return 0;
-  }
-
-  if (normName.startsWith(`${query} `)) return 920;
-  if (nameTokens.includes(query)) return 860;
-  if (query.length >= 5 && normName.startsWith(query)) return 800;
-
-  return 0;
-}
-
-function scoreCatalogCandidate(candidate: CandidatePhrase, food: FoodItem): number {
-  const normName = normalizeSearchText(food.nameDe);
-  const normAliases = (food.aliasesDe ?? []).map(normalizeSearchText).filter(Boolean);
-  const query = candidate.normalized;
-
-  if (normName === query) {
-    return candidate.isBigram ? 1040 : 1020;
-  }
-  if (normAliases.includes(query)) {
-    return candidate.isBigram ? 990 : 970;
-  }
-
-  const baseScore = scoreFuzzyMatch(candidate.raw, food.nameDe, food.aliasesDe ?? []);
-  if (baseScore < MIN_CATALOG_SCORE) return 0;
-
-  if (normName.startsWith(`${query} `)) return candidate.isBigram ? 980 : 940;
-  const nameTokens = tokenizeSearchText(normName);
-  if (!candidate.isBigram && nameTokens.includes(query)) return 890;
-
-  return 700 + Math.min(150, baseScore);
+function scoreMatch({ text, isBigram }: CandidatePhrase, name: string, aliases?: string[]): number {
+  // Ohne Tippfehler-Toleranz: OCR-Bruchstücke ergeben sonst beliebige Lebensmittel
+  const score = scoreFuzzyMatch(text, name, aliases, false);
+  if (score < MIN_CATALOG_SCORE) return 0;
+  // "Russisch-Brot" ist wie "Vollkornbrot" ein eigenes Lebensmittel
+  const compoundEnds = name.split('-').slice(1).map(normalizeSearchText);
+  if (!isBigram && compoundEnds.some((end) => end.startsWith(text))) return 0;
+  return score + (isBigram ? BIGRAM_BONUS : 0);
 }
 
 /**
- * Sucht eindeutige Lebensmittel-Treffer in freiem OCR-Text (z. B. Schildern/Verpackungsvorderseiten).
- * Nutzt zuerst den kuratierten Katalog und ergänzend BLS 4.0.
+ * Sucht eindeutige Lebensmittel-Treffer in freiem OCR-Text (z. B. Schildern/Verpackungsvorderseiten)
+ * im kuratierten Katalog und in BLS 4.0.
  */
 export function matchFoodsInOcrText(
   rawText: string,
-  blsEntries: BlsEntry[],
+  blsEntries: readonly BlsEntry[],
   limit = 3
 ): FoodItem[] {
-  if (limit <= 0 || rawText.trim().length < 3) return [];
-
   const candidates = extractCandidates(rawText);
-  if (candidates.length === 0) return [];
-
   const bestByName = new Map<string, ScoredMatch>();
 
-  const record = (item: FoodItem, score: number) => {
-    if (score <= 0) return;
-    const normalizedName = normalizeSearchText(item.nameDe);
-    const existing = bestByName.get(normalizedName);
-    // Prefer higher score, then shorter canonical name
-    if (
-      !existing ||
-      score > existing.score ||
-      (score === existing.score && item.nameDe.length < existing.item.nameDe.length)
-    ) {
-      bestByName.set(normalizedName, { item, score, normalizedName });
-    }
+  const record = (name: string, score: number, getItem: () => FoodItem) => {
+    const key = normalizeSearchText(name);
+    if (score > (bestByName.get(key)?.score ?? 0)) bestByName.set(key, { item: getItem(), score });
   };
 
   for (const candidate of candidates) {
     for (const food of FOODS) {
-      const score = scoreCatalogCandidate(candidate, food);
-      if (score > 0) record(food, score);
+      const score = scoreMatch(candidate, food.nameDe, food.aliasesDe);
+      if (score > 0) record(food.nameDe, score + CURATED_BONUS, () => food);
     }
-
-    if (blsEntries.length > 0) {
-      const blsHits = searchBlsCatalog(blsEntries, candidate.raw, 'all', 3);
-      for (const entry of blsHits) {
-        const score = scoreBlsCandidate(candidate, entry);
-        if (score > 0) {
-          record(blsEntryToFoodItem(entry), score);
-        }
-      }
+    for (const entry of blsEntries) {
+      const score = scoreMatch(candidate, entry.nameDe, entry.aliases);
+      if (score > 0) record(entry.nameDe, score, () => blsEntryToFoodItem(entry));
     }
   }
 
   return Array.from(bestByName.values())
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.item.nameDe.localeCompare(b.item.nameDe, 'de');
-    })
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.item.nameDe.length - b.item.nameDe.length ||
+        a.item.nameDe.localeCompare(b.item.nameDe, 'de')
+    )
     .slice(0, limit)
-    .map((m) => m.item);
+    .map(({ item }) => item);
 }

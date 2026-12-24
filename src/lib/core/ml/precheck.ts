@@ -188,20 +188,10 @@ export async function runPrecheck(file: Blob): Promise<PrecheckResult> {
   const isGrayZone = labelScore >= GRAY_ZONE_LOW && labelScore <= GRAY_ZONE_HIGH;
   const recommendedRoute = labelScore >= 0.5 ? 'label' : 'food';
 
-  let reason: string;
-  if (!isGrayZone && recommendedRoute === 'label') {
-    reason = 'Hohe Text-/Kantendichte und geringe Farbsättigung – wahrscheinlich ein Nährwert-Etikett.';
-  } else if (!isGrayZone && recommendedRoute === 'food') {
-    reason = 'Ruhige Flächen oder höhere Farbsättigung – wahrscheinlich ein loses Lebensmittel.';
-  } else {
-    reason = 'Grauzone zwischen Verpackung und Lebensmittel – Prüfung per Vision-Anchor.';
-  }
-
   return {
     recommendedRoute,
     labelScore,
     isGrayZone,
-    reason,
     signals,
     elapsedMs: Math.round(performance.now() - startedAt),
   };

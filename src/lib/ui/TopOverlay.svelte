@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/state/i18n.ts';
-	import Globe from 'lucide-svelte/icons/globe';
 	import ImageIcon from 'lucide-svelte/icons/image';
+	import Settings from 'lucide-svelte/icons/settings';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
 	import type { UnitMode } from '#lib/types/index.ts';
 
@@ -51,12 +51,12 @@
 			<button
 				type="button"
 				class="glass-icon-btn"
-				aria-label={t('Sprache & Installation')}
+				aria-label={t('Einstellungen')}
 				aria-haspopup="dialog"
 				tabindex={hidden ? -1 : 0}
 				onclick={onOpenPreferences}
 			>
-				<Globe size={18} strokeWidth={1.5} aria-hidden="true" />
+				<Settings size={20} strokeWidth={1.5} aria-hidden="true" />
 			</button>
 			<button
 				type="button"
@@ -65,7 +65,7 @@
 				tabindex={hidden ? -1 : 0}
 				onclick={() => fileInputEl?.click()}
 			>
-				<ImageIcon size={18} strokeWidth={1.5} aria-hidden="true" />
+				<ImageIcon size={20} strokeWidth={1.5} aria-hidden="true" />
 			</button>
 		</div>
 	</div>
@@ -90,6 +90,7 @@
 		z-index: 30;
 		padding: max(12px, env(safe-area-inset-top)) 14px 0;
 		pointer-events: none;
+		container-type: inline-size;
 		transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
@@ -102,8 +103,7 @@
 		pointer-events: auto;
 		max-width: 520px;
 		margin: 0 auto;
-		min-height: 48px;
-		padding: 5px 6px;
+		padding: 4px;
 		display: grid;
 		grid-template-columns: 1fr auto 1fr;
 		align-items: center;
@@ -130,20 +130,19 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 2px;
-		padding: 2px;
 		border-radius: var(--radius-pill);
 		background: rgba(255, 255, 255, 0.08);
 	}
 
 	.unit-btn {
-		min-width: 34px;
-		min-height: 32px;
+		min-width: 44px;
+		min-height: 44px;
 		padding: 0 9px;
 		border-radius: var(--radius-pill);
-		font-size: 0.78rem;
+		font-size: 0.84rem;
 		font-weight: 600;
 		letter-spacing: 0.01em;
-		color: rgba(255, 255, 255, 0.72);
+		color: rgba(255, 255, 255, 0.86);
 		transition: background-color 140ms ease, color 140ms ease;
 	}
 
@@ -169,8 +168,8 @@
 	}
 
 	.glass-icon-btn {
-		width: 36px;
-		height: 36px;
+		width: 44px;
+		height: 44px;
 		border-radius: var(--radius-pill);
 		display: inline-flex;
 		align-items: center;
@@ -195,7 +194,8 @@
 		outline-offset: 2px;
 	}
 
-	@media (max-width: 324px) {
+	/* rem follows the user's text size: large text hides the title, never the controls */
+	@container (width < 21.5rem) {
 		.top-title { display: none; }
 		.actions-slot { grid-column: 3; }
 	}

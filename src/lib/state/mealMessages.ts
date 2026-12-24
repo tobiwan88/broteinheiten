@@ -1,0 +1,38 @@
+// German source text maps to English and Russian, in that order.
+export const mealMessages: Record<string, readonly [string, string]> = {
+	'Eigene': ['Custom', 'Своя'],
+	'Bearbeiten': ['Edit', 'Изменить'],
+	'Menge': ['Amount', 'Количество'],
+	'Kohlenhydrate (g)': ['Carbs (g)', 'Углеводы (г)'],
+	'Name (optional)': ['Name (optional)', 'Название (необязательно)'],
+	'Bitte eine gültige Menge eingeben.': ['Please enter a valid amount.', 'Введите корректное количество.'],
+	'KH direkt eingeben': ['Enter carbs directly', 'Ввести углеводы'],
+	'Hinzufügen': ['Add', 'Добавить'],
+	'Vorige Mahlzeit': ['Previous meal', 'Прошлый приём пищи'],
+	'Möchtest du eine neue Mahlzeit beginnen oder diese weiterführen?': [
+		'Start a new meal or continue this one?',
+		'Начать новый приём пищи или продолжить этот?',
+	],
+	'Neue Mahlzeit': ['New meal', 'Новый приём пищи'],
+	'Weiterführen': ['Continue', 'Продолжить'],
+	'Abschließen': ['Finish meal', 'Завершить'],
+	'Verlauf': ['History', 'История'],
+	'Noch keine abgeschlossenen Mahlzeiten.': ['No finished meals yet.', 'Завершённых приёмов пищи пока нет.'],
+	'Erneut hinzufügen': ['Add again', 'Добавить снова'],
+	'Mehr anzeigen': ['Show more', 'Показать ещё'],
+	'Eintrag entfernt': ['Item removed', 'Позиция удалена'],
+	'Mahlzeit geleert. Sie bleibt im Verlauf.': ['Meal cleared. It stays in the history.', 'Приём пищи очищен. Он остаётся в истории.'],
+	'Lebensmittel hinzufügen': ['Add food', 'Добавить продукт'],
+	'Mahlzeit abgeschlossen': ['Meal finished', 'Приём пищи завершён'],
+	'Aus dem Verlauf gelöscht': ['Deleted from history', 'Удалено из истории'],
+	'Rückgängig': ['Undo', 'Отменить'],
+	'nicht gespeichert': ['not saved', 'не сохранено'],
+	'Nicht gespeichert: Der Speicher ist voll oder blockiert. Beim Schließen der App geht die Änderung verloren.': [
+		'Not saved: storage is full or blocked. The change will be lost when you close the app.',
+		'Не сохранено: память заполнена или заблокирована. При закрытии приложения изменение будет потеряно.',
+	],
+	'Einige gespeicherte Daten konnten nicht gelesen werden.': [
+		'Some saved data could not be read.',
+		'Не удалось прочитать часть сохранённых данных.',
+	],
+};

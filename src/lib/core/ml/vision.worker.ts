@@ -10,7 +10,6 @@ import type {
   FoodEmbeddingsFile,
   FoodPackId,
   VisionCandidate,
-  VisionModelVariant,
 } from '../../types/index.ts';
 
 const EMBEDDINGS_URL = '/models/food-embeddings.json';
@@ -20,7 +19,6 @@ export type VisionWorkerRequest = { type: 'prepare'; requestId: number } | {
   type: 'infer';
   requestId: number;
   backend: ExecutionBackend;
-  variant?: VisionModelVariant;
   chwBuffer: ArrayBuffer;
   imageSize: number;
   enabledPacks?: FoodPackId[];
@@ -58,31 +56,26 @@ export type VisionWorkerResponse =
       message: string;
     };
 
+interface ActiveSession {
+  ortInstance: typeof OrtModule;
+  session: OrtModule.InferenceSession;
+  /** Cache key: after a WebGPU fallback it differs from `actualBackend`. */
+  requestedBackend: ExecutionBackend;
+  actualBackend: ExecutionBackend;
+  fallbackReason?: string;
+}
+
 let embeddingsPromise: Promise<FoodEmbeddingsFile> | null = null;
-let currentSession: OrtModule.InferenceSession | null = null;
-let currentOrt: typeof OrtModule = ortWasm;
-let currentKey: string | null = null;
-let currentBackend: ExecutionBackend | null = null;
+let current: ActiveSession | null = null;
 let queue: Promise<void> = Promise.resolve();
 const configuredOrts = new WeakSet<object>();
 
-function isIosUserAgent(): boolean {
-  const ua = typeof self.navigator !== 'undefined' ? self.navigator.userAgent : '';
-  return /iPad|iPhone|iPod/i.test(ua);
-}
-
 function configureOrt(ortInstance: typeof OrtModule): void {
   if (configuredOrts.has(ortInstance)) return;
-  const isIos = isIosUserAgent();
-  const canThread = !isIos && self.crossOriginIsolated === true;
-
   ortInstance.env.wasm.wasmPaths = '/ort/';
   ortInstance.env.wasm.simd = true;
   ortInstance.env.wasm.proxy = false;
-  ortInstance.env.wasm.numThreads = canThread
-    ? Math.min(4, self.navigator.hardwareConcurrency || 2)
-    : 1;
-
+  ortInstance.env.wasm.numThreads = 1;
   configuredOrts.add(ortInstance);
 }
 
@@ -102,11 +95,9 @@ async function loadEmbeddings(): Promise<FoodEmbeddingsFile> {
 }
 
 async function releaseSession(): Promise<void> {
-  if (!currentSession) return;
-  const session = currentSession;
-  currentSession = null;
-  currentKey = null;
-  currentBackend = null;
+  if (!current) return;
+  const { session } = current;
+  current = null;
   try {
     await session.release();
   } catch {
@@ -126,27 +117,15 @@ async function ensureSession(
   requestId: number,
   backend: ExecutionBackend,
   silentProgress = false
-): Promise<{
-  ortInstance: typeof OrtModule;
-  session: OrtModule.InferenceSession;
-  actualBackend: ExecutionBackend;
-  fallbackReason?: string;
+): Promise<ActiveSession & {
   fromCache: boolean;
   modelDownloadMs: number;
   isColdStart: boolean;
 }> {
   configureOrt(ortWasm);
 
-  const desiredKey = `fp32:${backend}`;
-  if (currentSession && currentKey === desiredKey && currentBackend) {
-    return {
-      ortInstance: currentOrt,
-      session: currentSession,
-      actualBackend: currentBackend,
-      fromCache: true,
-      modelDownloadMs: 0,
-      isColdStart: false,
-    };
+  if (current?.requestedBackend === backend) {
+    return { ...current, fromCache: true, modelDownloadMs: 0, isColdStart: false };
   }
 
   // Always release previous session to stay within iOS Jetsam limits
@@ -225,20 +204,8 @@ async function ensureSession(
     });
   }
 
-  currentOrt = ortInstance;
-  currentSession = session;
-  currentBackend = actualBackend;
-  currentKey = `fp32:${actualBackend}`;
-
-  return {
-    ortInstance,
-    session,
-    actualBackend,
-    fallbackReason,
-    fromCache,
-    modelDownloadMs: downloadMs,
-    isColdStart: true,
-  };
+  current = { ortInstance, session, requestedBackend: backend, actualBackend, fallbackReason };
+  return { ...current, fromCache, modelDownloadMs: downloadMs, isColdStart: true };
 }
 
 function l2Normalize(vec: ArrayLike<number>): Float32Array {

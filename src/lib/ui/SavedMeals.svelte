@@ -2,7 +2,7 @@
 	import { t, decimal, itemCount } from '#lib/state/i18n.ts';
 	import DeletableRow from './DeletableRow.svelte';
 	import { getSavedMealTotals, savedMealsStore } from '#lib/state/savedMeals.svelte.ts';
-	import { settingsStore } from '#lib/state/settings.svelte.ts';
+	import { formatMealUnits } from '#lib/state/mealFormat.ts';
 	import FoodIcon from './FoodIcon.svelte';
 
 	interface Props {
@@ -11,15 +11,12 @@
 
 	let { onLoad }: Props = $props();
 
-	let unitMode = $derived(settingsStore.unitMode);
-
 	let rows = $derived(
 		savedMealsStore.templates.map((template) => {
 			const totals = getSavedMealTotals(template.entries);
 			return {
 				template,
 				totals,
-				units: unitMode === 'BE' ? totals.be : totals.ke,
 			};
 		})
 	);
@@ -52,10 +49,10 @@
 							<div class="row-main">
 								<div class="row-name">{row.template.name}</div>
 								<div class="row-sub tabular">
-									{itemCount(row.template.entries.length)} · {decimal(row.totals.carbsGrams)} g {t('KH')}
+									{itemCount(row.template.entries.length)} · {decimal(row.totals.carbsGrams)} {t('g')} {t('KH')}
 								</div>
 							</div>
-							<span class="row-units tabular">{decimal(row.units)} {unitMode}</span>
+							<span class="row-units tabular">{formatMealUnits(row.template.entries)}</span>
 						</button>
 					</DeletableRow>
 				</li>
@@ -65,10 +62,6 @@
 {/if}
 
 <style>
-	.saved-meals {
-		margin-bottom: 10px;
-	}
-
 	.section-heading {
 		padding: 4px 4px 2px;
 		font-size: 0.82rem;
@@ -118,9 +111,7 @@
 		font-size: 0.94rem;
 		font-weight: 600;
 		color: var(--sheet-text);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.row-sub {

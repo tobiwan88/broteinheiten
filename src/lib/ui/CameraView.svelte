@@ -1,27 +1,27 @@
 <script lang="ts">
-	import { t, decimal, progressText } from '#lib/state/i18n.ts';
 	import { untrack } from 'svelte';
 	import { estimateFoodUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
-	import { runExclusiveLiveFrame } from '#lib/core/ml/pipeline.ts';
-	import { releaseCanvas } from '#lib/core/ml/image.ts';
-	import {
-		isLikelyFood,
-		resetLiveVisionCanvas,
-		type LiveVisionOptions,
-	} from '#lib/core/ml/vision.ts';
+	import { captureVideoFrame } from '#lib/core/ml/image.ts';
+	import { Camera } from '#lib/state/camera.svelte.ts';
+	import { decimal, progressText, t } from '#lib/state/i18n.ts';
+	import { LiveScan } from '#lib/state/liveScan.svelte.ts';
+	import { portionDefaultsStore } from '#lib/state/portionDefaults.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
-	import type { FoodItem, VisionCandidate } from '#lib/types/index.ts';
+	import type { FoodItem } from '#lib/types/index.ts';
 	import BottomDock from './BottomDock.svelte';
+	import CameraProblemNotice from './CameraProblemNotice.svelte';
 	import FoodIcon from './FoodIcon.svelte';
 	import TopOverlay from './TopOverlay.svelte';
 
 	interface Props {
 		dimmed?: boolean;
 		frozenImageUrl?: string | null;
+		/** The next photo should show a nutrition table */
+		labelWanted?: boolean;
 		onAnalyzeFile: (file: File) => void;
-		onPickFood: (food: FoodItem, source: 'vision' | 'manual', confidence?: number) => void;
-		onLiveBarcode?: (barcode: string, format: string) => void;
+		onPickFood: (food: FoodItem, source: 'vision', confidence: number) => void;
+		onLiveBarcode: (barcode: string, format: string) => void;
 		onOpenDrinks: () => void;
 		onOpenSearch: () => void;
 		onOpenPreferences: () => void;
@@ -30,6 +30,7 @@
 	let {
 		dimmed = false,
 		frozenImageUrl = null,
+		labelWanted = false,
 		onAnalyzeFile,
 		onPickFood,
 		onLiveBarcode,
@@ -38,362 +39,103 @@
 		onOpenPreferences,
 	}: Props = $props();
 
+	const camera = new Camera();
+	const live = new LiveScan();
+
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let fallbackInputEl = $state<HTMLInputElement | null>(null);
-
-	let activeStream = $state.raw<MediaStream | null>(null);
-	let cameraReady = $state(false);
-	let cameraUnavailable = $state(false);
 	let dragActive = $state(false);
+	/** An unreadable photo would show the browser's broken-image icon */
+	let brokenImageUrl = $state<string | null>(null);
 
-	let liveCandidates = $state<VisionCandidate[]>([]);
-	let liveHint = $state<string | null>(null);
-	let liveStatus = $state<string | null>(null);
-	let hasFirstFrame = $state(false);
-
-	const BARCODE_COOLDOWN_MS = 4000;
-
-	let cameraEpoch = 0;
-	let liveLoopEpoch = 0;
-	let liveTimer: ReturnType<typeof setTimeout> | null = null;
-	let liveInFlight = false;
-	let pendingTopFoodId: string | null = null;
-	let consecutiveNonFoodFrames = 0;
-	let liveTickCount = 0;
-	let lastLiveBarcode: string | null = null;
-	let lastLiveBarcodeAt = 0;
-
-	function stopLiveLoop() {
-		liveLoopEpoch += 1;
-		if (liveTimer) {
-			clearTimeout(liveTimer);
-			liveTimer = null;
-		}
-	}
-
-	function teardownCamera() {
-		cameraEpoch += 1;
-		stopLiveLoop();
-		if (activeStream) {
-			for (const track of activeStream.getTracks()) {
-				track.stop();
-			}
-			activeStream = null;
-		}
-		if (videoEl) {
-			videoEl.srcObject = null;
-		}
-		resetLiveVisionCanvas();
-		cameraReady = false;
-		liveCandidates = [];
-		liveHint = null;
-		liveStatus = null;
-		pendingTopFoodId = null;
-		consecutiveNonFoodFrames = 0;
-		liveTickCount = 0;
-		lastLiveBarcode = null;
-		lastLiveBarcodeAt = 0;
-	}
-
-	function markCameraReady() {
-		const el = videoEl;
-		if (el && el.readyState >= 2 && el.videoWidth > 0) {
-			cameraReady = true;
-		}
-	}
-
-	async function startCamera() {
-		if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-			cameraUnavailable = true;
-			return;
-		}
-
-		const epoch = ++cameraEpoch;
-		cameraReady = false;
-		cameraUnavailable = false;
-
-		try {
-			const stream = await navigator.mediaDevices.getUserMedia({
-				video: {
-					facingMode: { ideal: 'environment' },
-					width: { ideal: 1280 },
-					height: { ideal: 960 },
-				},
-				audio: false,
-			});
-
-			if (epoch !== cameraEpoch) {
-				for (const track of stream.getTracks()) track.stop();
-				return;
-			}
-
-			activeStream = stream;
-		} catch {
-			if (epoch !== cameraEpoch) return;
-			cameraUnavailable = true;
-			cameraReady = false;
-		}
-	}
-
-	function scheduleNextLiveFrame(delayMs: number, options: LiveVisionOptions, loopEpoch: number) {
-		if (loopEpoch !== liveLoopEpoch || dimmed || !cameraReady) return;
-		if (liveTimer) clearTimeout(liveTimer);
-		liveTimer = setTimeout(() => {
-			void runLiveTick(options);
-		}, delayMs);
-	}
-
-	async function runLiveTick(options: LiveVisionOptions) {
-		if (dimmed || !cameraReady) return;
-		const loopEpoch = liveLoopEpoch;
-		if (typeof document !== 'undefined' && document.hidden) {
-			scheduleNextLiveFrame(900, options, loopEpoch);
-			return;
-		}
-
-		const el = videoEl;
-		if (!el || liveInFlight || el.readyState < 2 || el.videoWidth <= 0) {
-			scheduleNextLiveFrame(450, options, loopEpoch);
-			return;
-		}
-
-		const epoch = cameraEpoch;
-		liveInFlight = true;
-		try {
-			const shouldScanBarcode = onLiveBarcode !== undefined && liveTickCount % 2 === 0;
-			liveTickCount += 1;
-			if (shouldScanBarcode) {
-				try {
-					const { detectBarcodeFromVideo } = await import('#lib/core/ml/barcode.ts');
-					const hit = await detectBarcodeFromVideo(el);
-					if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed) return;
-					if (hit) {
-						const now = Date.now();
-						const isCooldown =
-							hit.rawValue === lastLiveBarcode && now - lastLiveBarcodeAt < BARCODE_COOLDOWN_MS;
-						if (!isCooldown) {
-							lastLiveBarcode = hit.rawValue;
-							lastLiveBarcodeAt = now;
-							stopLiveLoop();
-							onLiveBarcode(hit.rawValue, hit.format);
-							return;
-						}
-					}
-				} catch {
-					// Barcode detection failures must never break live vision
-				}
-			}
-
-			const res = await runExclusiveLiveFrame(el, options, (progress) => {
-				if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed || hasFirstFrame) {
-					return;
-				}
-				if (progress.message) {
-					liveStatus = progress.message;
-				}
-			});
-			if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed) return;
-
-			if (res) {
-				hasFirstFrame = true;
-				liveStatus = null;
-				if (isLikelyFood(res.candidates)) {
-					if (liveCandidates.length === 0) {
-						liveCandidates = res.candidates.slice(0, 3);
-						liveHint = null;
-						pendingTopFoodId = null;
-						consecutiveNonFoodFrames = 0;
-					} else {
-						consecutiveNonFoodFrames = 0;
-						const newTopId = res.candidates[0]?.foodId ?? null;
-						const currentTopId = liveCandidates[0]?.foodId ?? null;
-						if (newTopId === currentTopId) {
-							liveCandidates = res.candidates.slice(0, 3);
-							liveHint = null;
-							pendingTopFoodId = null;
-						} else if (newTopId === pendingTopFoodId) {
-							liveCandidates = res.candidates.slice(0, 3);
-							liveHint = null;
-							pendingTopFoodId = null;
-						} else {
-							pendingTopFoodId = newTopId;
-						}
-					}
-				} else {
-					consecutiveNonFoodFrames += 1;
-					pendingTopFoodId = null;
-					if (liveCandidates.length === 0) {
-						liveHint = 'Essen in den Rahmen halten';
-					} else if (consecutiveNonFoodFrames >= 2) {
-						liveCandidates = [];
-						liveHint = 'Essen in den Rahmen halten';
-					}
-				}
-				const adaptiveDelay = Math.min(1800, Math.max(450, Math.round(res.inferenceMs * 1.15)));
-				scheduleNextLiveFrame(adaptiveDelay, options, loopEpoch);
-			} else {
-				scheduleNextLiveFrame(350, options, loopEpoch);
-			}
-		} catch {
-			if (loopEpoch !== liveLoopEpoch || epoch !== cameraEpoch || dimmed) return;
-			liveStatus = null;
-			scheduleNextLiveFrame(1800, options, loopEpoch);
-		} finally {
-			liveInFlight = false;
-		}
-	}
-
-	function formatCandidateEstimate(candidate: VisionCandidate): string {
-		const food = FOOD_MAP[candidate.foodId];
-		if (!food) return '';
-		const { units } = estimateFoodUnits(food, settingsStore.unitMode);
-		return `~${decimal(units)} ${settingsStore.unitMode}`;
-	}
-
-	let displayCandidates = $derived(
-		liveCandidates.map((candidate) => ({
-			candidate,
-			estimate: formatCandidateEstimate(candidate),
-		}))
+	let livePills = $derived(
+		live.candidates.flatMap(({ foodId, confidence }) => {
+			const food = FOOD_MAP[foodId];
+			if (!food) return [];
+			const { units } = estimateFoodUnits(
+				food,
+				settingsStore.unitMode,
+				portionDefaultsStore.get(food.id)
+			);
+			return [{ food, confidence, estimate: `~${decimal(units)} ${settingsStore.unitMode}` }];
+		})
 	);
 
-	function pickLiveCandidate(candidate: VisionCandidate) {
-		const food = FOOD_MAP[candidate.foodId];
-		if (!food) return;
-		stopLiveLoop();
-		onPickFood(food, 'vision', candidate.confidence);
+	function markCameraReady() {
+		if (camera.stream && videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+			camera.ready = true;
+		}
 	}
 
-	function capturePhoto() {
-		const el = videoEl;
-		if (!el || el.readyState < 2 || el.videoWidth <= 0 || el.videoHeight <= 0) return;
+	function startLiveScan() {
+		if (!videoEl) return;
+		live.start({
+			video: videoEl,
+			backend: settingsStore.backend,
+			enabledPacks: [...settingsStore.enabledPacks],
+			onBarcode: onLiveBarcode,
+		});
+	}
 
-		const epoch = cameraEpoch;
-		stopLiveLoop();
-
-		const canvas = document.createElement('canvas');
-		canvas.width = el.videoWidth;
-		canvas.height = el.videoHeight;
-		const ctx = canvas.getContext('2d');
-		if (!ctx) {
-			releaseCanvas(canvas);
-			return;
-		}
-		try {
-			ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
-
-			canvas.toBlob(
-				(blob) => {
-					releaseCanvas(canvas);
-					if (epoch !== cameraEpoch || dimmed) return;
-					if (!blob) {
-						if (cameraReady && !dimmed) {
-							void runLiveTick({
-								variant: settingsStore.visionVariant,
-								backend: settingsStore.backend,
-								enabledPacks: [...settingsStore.enabledPacks],
-							});
-						}
-						return;
-					}
-					const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-					const file = new File([blob], `kamera-${stamp}.jpg`, { type: 'image/jpeg' });
-					onAnalyzeFile(file);
-				},
-				'image/jpeg',
-				0.9
-			);
-		} catch {
-			releaseCanvas(canvas);
-		}
+	async function capturePhoto() {
+		if (!videoEl) return;
+		live.stop();
+		const file = await captureVideoFrame(videoEl);
+		// A sheet was opened or the camera was closed in the meantime
+		if (dimmed || !camera.ready) return;
+		if (file) onAnalyzeFile(file);
+		else startLiveScan();
 	}
 
 	function triggerFallbackUpload() {
 		fallbackInputEl?.click();
 	}
 
-	function handleFallbackChange(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
+	function handleFallbackChange(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
 		const file = input.files?.[0];
-		if (!file) return;
 		input.value = '';
-		onAnalyzeFile(file);
+		if (file) onAnalyzeFile(file);
 	}
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
-		if (!dragActive) dragActive = true;
+		dragActive = true;
 	}
 
 	function handleDragLeave(event: DragEvent) {
-		if (event.currentTarget === event.target) {
-			dragActive = false;
-		}
+		if (event.currentTarget === event.target) dragActive = false;
 	}
 
 	function handleDrop(event: DragEvent) {
 		event.preventDefault();
 		dragActive = false;
-		const file = event.dataTransfer?.files?.[0];
-		if (file && file.type.startsWith('image/')) {
-			onAnalyzeFile(file);
-		}
+		const file = event.dataTransfer?.files[0];
+		if (file?.type.startsWith('image/')) onAnalyzeFile(file);
 	}
 
-	// Start camera on mount and tear down strictly on unmount
 	$effect(() => {
-		untrack(() => {
-			void startCamera();
-		});
+		untrack(() => void camera.start());
 		return () => {
-			teardownCamera();
+			camera.stop();
+			live.reset();
 		};
 	});
 
-	// Attach MediaStream to <video> whenever stream or element changes
 	$effect(() => {
-		const el = videoEl;
-		const stream = activeStream;
-		if (!el || !stream) return;
-		if (el.srcObject !== stream) {
-			el.srcObject = stream;
-		}
-		if (el.readyState >= 2 && el.videoWidth > 0) {
-			cameraReady = true;
-		}
-		const playPromise = el.play();
-		if (playPromise && typeof playPromise.catch === 'function') {
-			playPromise.catch(() => {
-				// Autoplay on iOS Safari may resolve on the next frame
-			});
-		}
+		if (!videoEl) return;
+		videoEl.srcObject = camera.stream;
+		if (!camera.stream) return;
+		videoEl.play().catch(() => {
+			// iOS may refuse until the next frame; the element also has autoplay
+		});
 	});
 
-	// Run live recognition when camera is ready and not dimmed by an open sheet
+	// Live recognition pauses while a sheet covers the camera
 	$effect(() => {
-		const ready = cameraReady;
-		const paused = dimmed;
-		const variant = settingsStore.visionVariant;
-		const backend = settingsStore.backend;
-		const enabledPacks = [...settingsStore.enabledPacks];
-
-		if (!ready || paused) {
-			if (paused) {
-				pendingTopFoodId = null;
-				consecutiveNonFoodFrames = 0;
-			}
-			stopLiveLoop();
-			return;
-		}
-
-		const options: LiveVisionOptions = { variant, backend, enabledPacks };
-		untrack(() => {
-			void runLiveTick(options);
-		});
-
-		return () => {
-			stopLiveLoop();
-		};
+		if (!camera.ready || dimmed) return;
+		startLiveScan();
+		return () => live.stop();
 	});
 </script>
 
@@ -408,7 +150,7 @@
 	<div class={['camera-stage', dimmed && 'is-dimmed']}>
 		<video
 			bind:this={videoEl}
-			class={['camera-media', !cameraReady && 'is-invisible']}
+			class={['camera-media', !camera.ready && 'is-invisible']}
 			playsinline
 			muted
 			autoplay
@@ -417,51 +159,59 @@
 			oncanplay={markCameraReady}
 		></video>
 
-		{#if frozenImageUrl}
-			<img class="camera-media frozen-layer" src={frozenImageUrl} alt="" aria-hidden="true" />
-		{:else if cameraUnavailable || !cameraReady}
+		{#if frozenImageUrl && frozenImageUrl !== brokenImageUrl}
+			<img
+				class="camera-media frozen-layer"
+				src={frozenImageUrl}
+				alt=""
+				aria-hidden="true"
+				onerror={() => (brokenImageUrl = frozenImageUrl)}
+			/>
+		{:else if !camera.ready}
 			<div class="studio-backdrop" aria-hidden="true"></div>
 		{/if}
 
 		{#if !dimmed}
 			<div class="focus-stage">
-				<div class="focus-frame">
-					<span class="corner corner-tl" aria-hidden="true"></span>
-					<span class="corner corner-tr" aria-hidden="true"></span>
-					<span class="corner corner-bl" aria-hidden="true"></span>
-					<span class="corner corner-br" aria-hidden="true"></span>
-
-					{#if cameraUnavailable && !frozenImageUrl}
-						<button type="button" class="studio-hint" onclick={triggerFallbackUpload}>
-							{t('Foto hochladen oder hierher ziehen')}
-						</button>
-					{/if}
-				</div>
+				{#if camera.problem}
+					<CameraProblemNotice
+						problem={camera.problem}
+						onRetry={() => void camera.start()}
+						onUpload={triggerFallbackUpload}
+					/>
+				{:else}
+					<div class="focus-frame" aria-hidden="true">
+						<span class="corner corner-tl"></span>
+						<span class="corner corner-tr"></span>
+						<span class="corner corner-bl"></span>
+						<span class="corner corner-br"></span>
+					</div>
+				{/if}
 			</div>
 
-			{#if cameraReady && (displayCandidates.length > 0 || (!hasFirstFrame && liveStatus) || (liveHint && !liveStatus))}
+			{#if !camera.problem}
 				<div class="live-anchor">
-					{#if displayCandidates.length > 0}
-						<div class="live-pills">
-							{#each displayCandidates as item (item.candidate.foodId)}
-								<button
-									type="button"
-									class="live-pill"
-									onclick={() => pickLiveCandidate(item.candidate)}
-								>
-									<span class="live-pill-icon" aria-hidden="true">
-										<FoodIcon category={item.candidate.category} size={17} />
-									</span>
-									<span class="live-pill-label">
-										{t(item.candidate.nameDe)}{#if item.estimate}&nbsp;·&nbsp;<span class="tabular">{item.estimate}</span>{/if}
-									</span>
-								</button>
-							{/each}
-						</div>
-					{:else if !hasFirstFrame && liveStatus}
-						<span class="live-status" role="status">{progressText(liveStatus)}</span>
-					{:else if liveHint && liveCandidates.length === 0 && !liveStatus}
-						<span class="live-hint" role="status">{t(liveHint)}</span>
+					{#if labelWanted}
+						<span class="live-hint" role="status">{t('Nährwerttabelle fotografieren')}</span>
+					{:else if livePills.length > 0}
+						{#each livePills as { food, confidence, estimate } (food.id)}
+							<button
+								type="button"
+								class="live-pill"
+								onclick={() => onPickFood(food, 'vision', confidence)}
+							>
+								<span class="live-pill-icon" aria-hidden="true">
+									<FoodIcon category={food.category} size={17} />
+								</span>
+								<span class="live-pill-label">
+									{t(food.nameDe)}&nbsp;·&nbsp;<span class="tabular">{estimate}</span>
+								</span>
+							</button>
+						{/each}
+					{:else if live.status}
+						<span class="live-status" role="status">{progressText(live.status)}</span>
+					{:else if live.noFood}
+						<span class="live-hint" role="status">{t('Essen in den Rahmen halten')}</span>
 					{/if}
 				</div>
 			{/if}
@@ -479,7 +229,7 @@
 	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenPreferences} hidden={dimmed} />
 
 	<BottomDock
-		{cameraReady}
+		cameraReady={camera.ready}
 		{onOpenDrinks}
 		onCapture={capturePhoto}
 		{onOpenSearch}
@@ -553,7 +303,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		padding: max(68px, env(safe-area-inset-top)) 20px max(124px, env(safe-area-inset-bottom));
+		padding: max(68px, env(safe-area-inset-top)) 20px
+			calc(56px + 4.5rem + env(safe-area-inset-bottom, 0px));
 		pointer-events: none;
 	}
 
@@ -563,9 +314,6 @@
 		height: min(72vw, 72dvh);
 		max-width: 440px;
 		max-height: 440px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
 	}
 
 	.corner {
@@ -610,27 +358,12 @@
 		border-bottom-right-radius: 20px;
 	}
 
-	.studio-hint {
-		pointer-events: auto;
-		padding: 12px 18px;
-		border-radius: var(--radius-pill);
-		font-size: 0.9rem;
-		font-weight: 500;
-		color: rgba(255, 255, 255, 0.64);
-		text-align: center;
-		transition: color 140ms ease, background-color 140ms ease;
-	}
-
-	.studio-hint:hover {
-		color: rgba(255, 255, 255, 0.9);
-		background: rgba(255, 255, 255, 0.06);
-	}
-
 	.live-anchor {
 		position: fixed;
 		left: 20px;
 		right: 20px;
-		bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+		/* Above the dock, whose labels grow with the text size */
+		bottom: calc(88px + 1.1rem + env(safe-area-inset-bottom, 0px));
 		z-index: 32;
 		max-width: 380px;
 		margin: 0 auto;
@@ -641,23 +374,15 @@
 		pointer-events: none;
 	}
 
-	.live-pills {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 7px;
-		width: 100%;
-	}
-
 	.live-pill {
 		pointer-events: auto;
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
 		max-width: 100%;
-		min-height: 42px;
+		min-height: 44px;
 		padding: 8px 16px 8px 12px;
-		border-radius: var(--radius-pill);
+		border-radius: 22px;
 		background: var(--glass-bg);
 		border: 1px solid var(--glass-border);
 		backdrop-filter: var(--glass-blur);
@@ -670,7 +395,7 @@
 	}
 
 	.live-pill:hover {
-		background: rgba(36, 36, 36, 0.56);
+		background: rgba(18, 19, 20, 0.82);
 	}
 
 	.live-pill:active {
@@ -687,9 +412,8 @@
 	}
 
 	.live-pill-label {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		text-align: left;
 	}
 
 	.live-status {
@@ -703,7 +427,7 @@
 		backdrop-filter: var(--glass-blur);
 		-webkit-backdrop-filter: var(--glass-blur);
 		color: rgba(255, 255, 255, 0.86);
-		font-size: 0.78rem;
+		font-size: 0.84rem;
 		font-weight: 500;
 		font-variant-numeric: tabular-nums;
 	}
@@ -767,8 +491,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.camera-stage,
 		.dim-scrim,
-		.live-pill,
-		.studio-hint {
+		.live-pill {
 			transition: none;
 		}
 	}

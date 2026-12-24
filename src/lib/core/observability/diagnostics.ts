@@ -164,15 +164,9 @@ export function markInferenceEnd(token?: number): void {
   }
 }
 
-export function clearCrashMarker(): void {
-  activeCrashMarkers.clear();
-  removeStorage(CRASH_MARKER_KEY);
-}
-
 const VALID_BENCHMARK_ROUTES = new Set(['barcode', 'label', 'food', 'anchor']);
 const VALID_BENCHMARK_MODES = new Set(['auto', 'label', 'food']);
 const VALID_BENCHMARK_BACKENDS = new Set(['wasm', 'webgpu']);
-const VALID_BENCHMARK_VARIANTS = new Set(['int8', 'fp32']);
 
 function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -199,8 +193,6 @@ function isValidBenchmarkRun(value: unknown): value is BenchmarkRun {
     VALID_BENCHMARK_MODES.has(obj.requestedMode) &&
     typeof obj.backend === 'string' &&
     VALID_BENCHMARK_BACKENDS.has(obj.backend) &&
-    (obj.modelVariant === undefined ||
-      (typeof obj.modelVariant === 'string' && VALID_BENCHMARK_VARIANTS.has(obj.modelVariant))) &&
     isOptionalFiniteNum(obj.modelDownloadMs) &&
     isOptionalFiniteNum(obj.coldStartMs) &&
     isOptionalFiniteNum(obj.warmStartMs) &&

@@ -29,11 +29,12 @@ vi.mock('../ml/ocr.ts', () => ({
   terminateOcrWorker: vi.fn(async () => {}),
 }));
 
-const { analyzeImage, prepareOfflineModel, runExclusiveLiveFrame } = await import('../ml/pipeline.ts');
+const { analyzeImage } = await import('../ml/pipeline.ts');
+const { prepareOfflineModel, runExclusiveLiveFrame } = await import('../ml/exclusive.ts');
 
 const scanLabel = () =>
-  analyzeImage(new Blob(['x']), { mode: 'label', visionVariant: 'fp32', backend: 'wasm' });
-const frame = () => runExclusiveLiveFrame({} as HTMLVideoElement, { variant: 'fp32', backend: 'wasm' });
+  analyzeImage(new Blob(['x']), { mode: 'label', backend: 'wasm' });
+const frame = () => runExclusiveLiveFrame({} as HTMLVideoElement, { backend: 'wasm' });
 
 describe('text scan vs. model download', () => {
   beforeEach(() => {

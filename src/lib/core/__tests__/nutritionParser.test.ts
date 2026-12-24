@@ -43,7 +43,7 @@ describe('parseNutritionText', () => {
     expect(result.kcalPer100g).toBe(210);
   });
 
-  it('parses English nutrition facts tables', () => {
+  it('converts English per-serving nutrition facts to 100 g', () => {
     const raw = `
       Nutrition Facts
       Serving size 40g
@@ -53,12 +53,13 @@ describe('parseNutritionText', () => {
       Dietary Fiber 4.0 g
     `;
     const result = parseNutritionText(raw);
-    expect(result.khPer100g).toBe(27.5);
-    expect(result.sugarPer100g).toBe(9.3);
-    expect(result.fiberPer100g).toBe(4);
-    expect(result.kcalPer100g).toBe(180);
+    expect(result.khPer100g).toBe(68.8);
+    expect(result.sugarPer100g).toBe(23.3);
+    expect(result.fiberPer100g).toBe(10);
+    expect(result.kcalPer100g).toBe(450);
     expect(result.servingGrams).toBe(40);
-    expect(result.khPerServing).toBe(11);
+    expect(result.servingUnit).toBe('g');
+    expect(result.khPerServing).toBe(27.5);
   });
 
   it('supports abbreviated KH label and split OCR lines', () => {
@@ -119,6 +120,15 @@ describe('parseNutritionText', () => {
     expect(result.warnings).toHaveLength(0);
   });
 
+  it('reads a Cyrillic г misread as a Latin r, but only on Russian tables', () => {
+    const result = parseNutritionText(
+      'Показатель на 100 г\n1344 кДж / 321 ккал\nБелки 0,8 г\nУглеводы 79,0r\nв т.Ч. сахара 68,0r'
+    );
+    expect(result.khPer100g).toBe(79);
+    expect(result.sugarPer100g).toBe(68);
+    expect(parseNutritionText('pro 100 g\nKohlenhydrate 79,0r').khPer100g).toBeUndefined();
+  });
+
   it('parses Russian Cyrillic Pelmeni label with inline углеводов, serving and клетчатка', () => {
     const raw = `
       Пельмени классические
@@ -167,14 +177,14 @@ describe('parseNutritionText', () => {
     expect(result.warnings).toHaveLength(0);
   });
 
-  it('warns plausibly when sugar exceeds carbs (davon Zucker > Kohlenhydrate)', () => {
+  it('reports no carbs when sugar exceeds them (davon Zucker > Kohlenhydrate)', () => {
     const raw = `
       Kohlenhydrate 12,0 g
       davon Zucker 30,0 g
     `;
     const result = parseNutritionText(raw);
-    expect(result.khPer100g).toBe(12);
-    expect(result.sugarPer100g).toBe(30);
+    expect(result.khPer100g).toBeUndefined();
+    expect(result.sugarPer100g).toBeUndefined();
     expect(result.warnings.length).toBeGreaterThan(0);
     expect(result.warnings.some((w) => w.includes('Zuckerwert'))).toBe(true);
   });

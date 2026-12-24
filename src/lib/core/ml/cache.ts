@@ -1,7 +1,8 @@
 const OPFS_DIR_NAME = 'broteinheiten-models';
 const CACHE_API_NAME = 'broteinheiten-models-v1';
 const CACHE_URL_PREFIX = 'https://broteinheiten.local/models/';
-const FETCH_TIMEOUT_MS = 120_000;
+// Slow connections may take minutes: abort only when no data arrives.
+const STALL_TIMEOUT_MS = 30_000;
 
 export interface CacheStatus {
   backend: 'opfs' | 'cache-api' | 'none';
@@ -215,11 +216,21 @@ export async function fetchModelWithCache(
 
   const startedAt = performance.now();
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetStallTimer = () => {
+    globalThis.clearTimeout(stallTimer);
+    stallTimer = globalThis.setTimeout(() => controller.abort(), STALL_TIMEOUT_MS);
+  };
+  const reportProgress = (loaded: number, total?: number) => {
+    resetStallTimer();
+    onProgress?.(loaded, total);
+  };
+  resetStallTimer();
 
   let merged: Uint8Array<ArrayBuffer>;
   try {
     const response = await fetch(url, { mode: 'cors', signal: controller.signal });
+    resetStallTimer();
     if (!response.ok) {
       throw new Error(`Modell-Download fehlgeschlagen (HTTP ${response.status}) für ${key}`);
     }
@@ -252,7 +263,7 @@ export async function fetchModelWithCache(
               overflow.push(value);
             }
             loaded += value.byteLength;
-            onProgress?.(loaded, totalBytes);
+            reportProgress(loaded, totalBytes);
           }
 
           if (overflow) {
@@ -272,7 +283,7 @@ export async function fetchModelWithCache(
             if (!value) continue;
             chunks.push(value);
             loaded += value.byteLength;
-            onProgress?.(loaded, undefined);
+            reportProgress(loaded, undefined);
           }
           merged = concatChunks(chunks, loaded);
         }
@@ -282,17 +293,17 @@ export async function fetchModelWithCache(
     } else {
       const raw = await response.arrayBuffer();
       merged = new Uint8Array(raw);
-      onProgress?.(merged.byteLength, merged.byteLength);
+      reportProgress(merged.byteLength, merged.byteLength);
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`Modell-Download Zeitüberschreitung (${FETCH_TIMEOUT_MS / 1000} s) für ${key}`, {
+      throw new Error(`Modell-Download Zeitüberschreitung (${STALL_TIMEOUT_MS / 1000} s ohne Daten) für ${key}`, {
         cause: err,
       });
     }
     throw err;
   } finally {
-    globalThis.clearTimeout(timeoutId);
+    globalThis.clearTimeout(stallTimer);
   }
 
   const downloadMs = Math.round(performance.now() - startedAt);

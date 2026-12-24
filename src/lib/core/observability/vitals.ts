@@ -1,3 +1,4 @@
+import { round1 } from '../be/calculator.ts';
 import type { WebVitalsSnapshot } from '../../types/index.ts';
 
 interface LayoutShiftEntry extends PerformanceEntry {
@@ -16,10 +17,6 @@ let longTaskTotalMs = 0;
 let maxLongTaskMs = 0;
 let updatedAt = new Date().toISOString();
 const observers: PerformanceObserver[] = [];
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;

@@ -1,3 +1,4 @@
+import { round1 } from '../core/be/calculator.ts';
 import { settingsStore } from './settings.svelte.ts';
 import { messages } from './messages.ts';
 
@@ -7,19 +8,22 @@ export function t(source: string): string {
 	return messages[source]?.[language === 'en' ? 0 : 1] ?? source;
 }
 
+/** A catalog name in the current language; official English names stand in for missing translations. */
+export function foodName(name: string, nameEn?: string): string {
+	const translated = t(name);
+	return translated === name && settingsStore.language !== 'de' ? (nameEn ?? name) : translated;
+}
+
 export function progressText(message: string) {
-	const warning = /^Unplausibler (?:Kohlenhydratwert|Zuckerwert) \(([\d.]+) g\) wurde ignoriert\.$/.exec(message);
-	if (warning?.[1]) {
-		return t(message.replace(warning[1], '{value}')).replace('{value}', warning[1]);
-	}
-	for (const prefix of ['Lade Vision-Modell (FP32):', 'Lese Text…']) {
+	for (const prefix of ['Erkennung wird vorbereitet…', 'Lese Text…']) {
 		if (message.startsWith(prefix)) return t(prefix) + message.slice(prefix.length);
 	}
 	return t(message);
 }
 
 export function decimal(value: number, digits = 1) {
-	return value.toLocaleString(settingsStore.language, {
+	// Same rounding as the calculator: toLocaleString alone would show 33.15 as 33.1
+	return (digits === 1 ? round1(value) : value).toLocaleString(settingsStore.language, {
 		minimumFractionDigits: digits,
 		maximumFractionDigits: digits,
 	});

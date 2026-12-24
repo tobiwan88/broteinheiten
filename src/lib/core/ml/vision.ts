@@ -2,7 +2,6 @@ import type {
   ExecutionBackend,
   FoodPackId,
   VisionCandidate,
-  VisionModelVariant,
 } from '../../types/index.ts';
 import { startSpan } from '../observability/spans.ts';
 import { decodeImage, releaseCanvas } from './image.ts';
@@ -54,7 +53,6 @@ export interface VisionInferenceResult {
 }
 
 export interface LiveVisionOptions {
-  variant: VisionModelVariant;
   backend: ExecutionBackend;
   enabledPacks?: FoodPackId[];
 }
@@ -241,7 +239,6 @@ async function preprocessImageToChw(file: Blob): Promise<{
 export async function runVision(
   file: Blob,
   options: {
-    variant: VisionModelVariant;
     backend: ExecutionBackend;
     enabledPacks?: FoodPackId[];
   },
@@ -262,7 +259,6 @@ export async function runVision(
       type: 'infer',
       requestId,
       backend: options.backend,
-      variant: options.variant,
       chwBuffer,
       imageSize: IMAGE_SIZE,
       enabledPacks: options.enabledPacks,
@@ -298,7 +294,6 @@ export async function runLiveVisionFrame(
   if (!ctx) return null;
 
   const span = startSpan('vision.live', {
-    variant: options.variant,
     backend: options.backend,
   });
 
@@ -324,7 +319,6 @@ export async function runLiveVisionFrame(
         type: 'infer',
         requestId,
         backend: options.backend,
-        variant: options.variant,
         chwBuffer,
         imageSize: IMAGE_SIZE,
         enabledPacks: options.enabledPacks,

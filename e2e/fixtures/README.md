@@ -49,9 +49,11 @@ Generated locally via `node e2e/scripts/generate-offline-fixtures.mjs` (Playwrig
 | File | Dimensions | Type / Language | Key Content |
 | --- | --- | --- | --- |
 | `offline/label-de-drink-ml.png` | 1320×1302 | German (`de`, beverage) | `Nährwerte pro 100 ml`, `Kohlenhydrate 10,6 g`, `davon Zucker 10,6 g`, ingredients list |
+| `offline/label-de-serving.png` | 1240×812 | German (`de`, two columns) | `Kohlenhydrate 52,4 g`, `pro Portion (30 g)` 15,7 g — serving is preselected |
 | `offline/label-de-tilted.png` | 1600×1352 | German (`de`, ~5° tilted, matte) | `Kohlenhydrate 64,2 g`, `davon Zucker 12,8 g`, `pro Portion 30 g`, ingredients list |
 | `offline/label-de-ingredients-only.png` | 1320×724 | German (`de`, no table) | Pure ingredients list (`Weizenmehl, Wasser, Rapsöl, ...`) — verifies no guessed carbs |
 | `offline/label-ru-sefir.png` | 1360×1144 | Russian (`ru`) | `Пищевая ценность на 100 г`, `Углеводы 79,0 г`, `в т.ч. сахара 68,0 г`, `Пищевые волокна 1,5 г` |
+| `ean13.png` | 1000×800 | EAN-13 barcode | Self-made bar pattern; the product lookup is mocked in `usability.spec.ts` |
 | `offline/nonfood-desk-mug.png` | 1280×960 | Non-food scene | Minimalist desk flatlay (blank notebook, pen, empty mug, keyboard) |
 
 To regenerate the offline synthetic fixtures:

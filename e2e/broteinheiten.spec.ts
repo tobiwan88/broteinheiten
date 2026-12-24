@@ -90,7 +90,7 @@ test('1. Food-Vision End-to-End (Auto-Mode): Apfel & Banane über MobileCLIP2-S0
 
   // Bestätigen → springt direkt zurück zur Kamera & zeigt die schwebende Mahlzeit-Pill
   await page.getByRole('button', { name: /Bestätigen · 1,9 BE/ }).click();
-  await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · 1,9 BE \(1 Teil\)/);
+  await expect(page.locator('.camera-meal-pill')).toContainText(/Mahlzeit · ~1,9 BE \(1 Teil\)/);
 
   // Direkt nächstes Foto (Banane) hochladen (warmes Modell!)
   await page.locator('input[type="file"][aria-label="Foto aus Mediathek wählen"]').first().setInputFiles(path.join(FIXTURES_DIR, 'banana.jpg'));
@@ -117,17 +117,23 @@ test('2. Deutsche Nährwerttabelle End-to-End (Auto-Mode): Tesseract.js v7 OCR e
   const khInput = page.getByLabel('Kohlenhydrate pro 100 g');
   await expect(khInput).toHaveValue(/^52([.,]0)?$/);
 
-  // Weiter ins ResultSheet und deterministische BE-Berechnung bestätigen (52 g / 12 = 4,3 BE)
+  // Das Etikett nennt keine Portion: ohne gewählte Menge weder BE-Wert noch Bestätigung
   await page.getByRole('button', { name: /Portion & BE wählen/ }).click();
+  await expect(page.locator('.hero-be-value')).toHaveText('–');
+  await expect(page.locator('.hero-be-sub')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Bestätigen' })).toBeDisabled();
+
+  // 100 g × 52 g/100 g = 52 g KH → 52 / 12 = 4,3 BE
+  await page.getByRole('radio', { name: '100 g', exact: true }).click();
   await expect(page.locator('.hero-be-value')).toHaveText('4,3');
   await expect(page.locator('.hero-be-unit')).toHaveText('BE');
   await expect(page.locator('.hero-be-sub')).toContainText('52,0 g Kohlenhydrate');
 });
 
 test('3. Praline-Varianten-Rückfragen & Fuzzy-Tippfehler-Suche (Kacki -> Kaki)', async ({ page }) => {
-  // Suche / BLS öffnen und Praline per Suche wählen
-  await page.getByRole('button', { name: /Suche \/ BLS/ }).click();
-  const browseDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
+  // Suche öffnen und Praline per Suche wählen
+  await page.getByRole('button', { name: 'Suche', exact: true }).click();
+  const browseDialog = page.getByRole('dialog', { name: 'Lebensmittel suchen' });
   await expect(browseDialog).toBeVisible();
 
   // Tippfehler-Test: "Kacki" findet "Kaki / Sharon"
@@ -207,8 +213,8 @@ test('4. Fullscreen-Live-Kamera, Live-Pills & Labor-Panel (Spans & Cache)', asyn
   }
 
   // Technische Diagnose liegt in den Einstellungen.
-  await page.getByRole('button', { name: 'Sprache & Installation' }).click();
-  await page.getByRole('button', { name: /Labor öffnen/ }).click();
+  await page.getByRole('button', { name: 'Einstellungen' }).click();
+  await page.locator('.version').click({ clickCount: 5 });
   const dialog = page.getByRole('dialog', { name: /Labor & Diagnose/ });
   await expect(dialog).toBeVisible();
 
@@ -254,22 +260,24 @@ test('5. 1-Tap-Getränke (ml, Normal vs. Zero) & BLS-4.0-Sheet', async ({ page }
   await expect(page.locator('.hero-be-value')).toHaveText('0,0');
   await expect(page.locator('.hero-be-sub')).toContainText('0,0 g Kohlenhydrate');
 
-  // Zurück zur Kamera und "Suche / BLS" öffnen
+  // Abbrechen führt zurück zur Getränkeauswahl; von dort zur Kamera und "Suche" öffnen
   await page.getByRole('button', { name: /Abbrechen/ }).click();
-  await page.getByRole('button', { name: /Suche \/ BLS/ }).click();
-  const blsDialog = page.getByRole('dialog', { name: /Kategorien & BLS 4\.0/ });
+  await expect(drinksDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Suche', exact: true }).click();
+  const blsDialog = page.getByRole('dialog', { name: 'Lebensmittel suchen' });
   await expect(blsDialog).toBeVisible();
 
-  // Tab "BLS 4.0" auswählen und nach Pumpernickel suchen
-  await blsDialog.getByRole('tab', { name: /BLS 4\.0/ }).click();
+  // Tab "Datenbank" auswählen und nach Pumpernickel suchen
+  await blsDialog.getByRole('tab', { name: 'Datenbank' }).click();
   await blsDialog.getByRole('searchbox').fill('Pumpernickel');
   const pumpernickelRow = blsDialog.locator('.browse-row').filter({ hasText: 'Pumpernickel' }).first();
   await expect(pumpernickelRow).toBeVisible();
   await pumpernickelRow.click();
 
-  // ResultSheet zeigt deterministische BE-Berechnung für BLS-Eintrag (50 g × 37,5 g/100 g = 18,8 g → 1,6 BE)
-  await expect(page.locator('.hero-be-value')).toHaveText('1,6');
-  await expect(page.locator('.hero-be-sub')).toContainText('18,8 g Kohlenhydrate');
+  // ResultSheet zeigt deterministische BE-Berechnung für BLS-Eintrag (50 g × 31,1 g/100 g = 15,55 g → 1,3 BE)
+  await expect(page.locator('.hero-be-value')).toHaveText('1,3');
+  await expect(page.locator('.hero-be-sub')).toContainText('15,6 g Kohlenhydrate');
 });
 
 test('6. SvelteKit Health-Endpoint antwortet sauber', async ({ request }) => {

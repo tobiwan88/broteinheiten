@@ -70,7 +70,7 @@
 			<span class="dock-glass-circle" aria-hidden="true">
 				<Search size={20} strokeWidth={1.5} />
 			</span>
-			<span class="dock-label">{t('Suche / BLS')}</span>
+			<span class="dock-label">{t('Suche')}</span>
 		</button>
 	</div>
 </nav>
@@ -156,7 +156,7 @@
 		letter-spacing: -0.005em;
 		color: rgba(255, 255, 255, 0.9);
 		text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
-		white-space: nowrap;
+		text-align: center;
 	}
 
 	.dock-side-action:focus-visible {
