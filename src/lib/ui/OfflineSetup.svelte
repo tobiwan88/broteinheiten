@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { t } from '#lib/state/i18n.ts';
 	import { offlineStore } from '#lib/state/offline.svelte.ts';
+	import { settingsStore } from '#lib/state/settings.svelte.ts';
 
 	let percent = $derived(Math.round(Math.min(1, Math.max(0, offlineStore.progress)) * 100));
 
@@ -19,7 +20,9 @@
 
 	{#if !offlineStore.isReady}
 		<p>
-			{t('Lebensmittel und Etiketten ohne Internet erkennen. Einmaliger Download von etwa 70 MB.')}
+			{settingsStore.ocrEngine === 'paddle'
+				? t('Lebensmittel und Etiketten ohne Internet erkennen. Einmaliger Download von etwa 87 MB.')
+				: t('Lebensmittel und Etiketten ohne Internet erkennen. Einmaliger Download von etwa 70 MB.')}
 		</p>
 	{/if}
 

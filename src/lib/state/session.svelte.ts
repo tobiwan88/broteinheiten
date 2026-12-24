@@ -1,13 +1,25 @@
-import { parseAmount } from '../core/be/amount.ts';
+import { MAX_AMOUNT, parseAmount } from '../core/be/amount.ts';
+import { formatAmountInput } from '../core/be/portion.ts';
+import {
+	carbsPer100,
+	findDoubt,
+	isPortion,
+	unitOf,
+	type CarbBasis,
+	type EntryDoubt,
+	type LabelEntry,
+} from '../core/ml/labelEntry.ts';
+import type { NumberSpot } from '../core/ml/numberSpot.ts';
 import { getNutritionReading, type NutritionReading } from '../core/ml/nutritionReading.ts';
 import {
 	analyzeBarcode,
 	analyzeImage,
+	runExclusiveNumberOcr,
 	type AnalysisProgress,
 	type AnalysisResult,
 } from '../core/ml/pipeline.ts';
 import { classifyBarcode, classifyScanError, type ScanProblem } from '../core/ml/scanProblem.ts';
-import type { AnalysisMode, ConfirmationSubject, FoodItem } from '../types/index.ts';
+import type { AnalysisMode, ConfirmationSubject, FoodItem, PhotoRegion } from '../types/index.ts';
 import { decimal } from './i18n.ts';
 import { settingsStore } from './settings.svelte.ts';
 
@@ -30,13 +42,20 @@ export class SessionStore {
 	selectedVariantId = $state<string | null | undefined>();
 	/** The subject was picked in the search, so cancelling leads back there */
 	fromSearch = $state(false);
-	/** Carbs per 100 g or ml as typed; kept here so it survives a trip to the result sheet */
+	/** Carbs as typed; kept here so they survive a trip to the result sheet */
 	khText = $state('');
+	/** What `khText` refers to when it was not the scan that found it; always chosen by the user */
+	basis = $state<CarbBasis | null>(null);
+	portionText = $state('');
+	/** The number last tapped in the photo; without a value if it could not be read */
+	tapped = $state.raw<{ value?: number; cropUrl?: string } | null>(null);
+	readingNumber = $state(false);
 
 	#scannedKhText = $state('');
 	#file: File | null = null;
 	#rerun: (() => Promise<void>) | null = null;
 	#seq = 0;
+	#tapSeq = 0;
 
 	/** Null unless the result comes from a barcode or label. */
 	get nutrition(): NutritionReading | null {
@@ -50,7 +69,32 @@ export class SessionStore {
 		return barcode && this.nutrition?.khPer100g === undefined ? classifyBarcode(barcode) : null;
 	}
 
+	/** The photo to take the carbs from when the scan could not; null if there is no use for it. */
+	get labelPhoto(): { url: string; table?: PhotoRegion } | null {
+		const { result, imageUrl, nutrition } = this;
+		if (!result?.ocr || !imageUrl || nutrition?.khPer100g !== undefined) return null;
+		// A photo of just the barcode shows no values
+		if (result.barcode && !result.ocr.table) return null;
+		return { url: imageUrl, table: result.ocr.table };
+	}
+
+	get #entry(): LabelEntry {
+		const options = { locale: settingsStore.language, max: MAX_AMOUNT };
+		return {
+			carbs: parseAmount(this.khText, options),
+			basis: this.basis,
+			portion: parseAmount(this.portionText, { ...options, min: 0.1 }),
+		};
+	}
+
+	/** Why the value taken from the photo may be wrong. */
+	get doubt(): EntryDoubt | null {
+		const ocr = this.result?.ocr;
+		return findDoubt(this.#entry, { sugar: ocr?.unconfirmedSugar, kcal: ocr?.kcalPer100g });
+	}
+
 	get khPer100g(): number | null {
+		if (this.labelPhoto) return carbsPer100(this.#entry);
 		return parseAmount(this.khText, { locale: settingsStore.language, max: 100 });
 	}
 
@@ -63,9 +107,33 @@ export class SessionStore {
 		return this.result !== null || this.error !== null;
 	}
 
-	analyzeFile(file: File, mode: AnalysisMode = this.captureMode): Promise<void> {
+	/** `secondFrame`: the same scene a moment later, which has to confirm a label reading */
+	analyzeFile(file: File, secondFrame?: File): Promise<void> {
 		this.#setImage(file);
-		return this.#analyzePhoto(file, mode);
+		return this.#analyzePhoto(file, this.captureMode, secondFrame);
+	}
+
+	/** Reads the number the user tapped in the photo. */
+	async readNumber(spot: NumberSpot): Promise<void> {
+		if (!this.#file) return;
+		this.#clearTapped();
+		const seq = this.#tapSeq;
+		this.khText = '';
+		this.#scannedKhText = '';
+		this.readingNumber = true;
+		try {
+			const { value, crop } = await runExclusiveNumberOcr(this.#file, spot);
+			if (seq !== this.#tapSeq) return;
+			this.tapped = { value, cropUrl: URL.createObjectURL(crop) };
+			// Typed in the meantime
+			if (value === undefined || this.khText !== '') return;
+			this.khText = formatAmountInput(value, settingsStore.language);
+			this.#scannedKhText = this.khText;
+		} catch {
+			if (seq === this.#tapSeq) this.tapped = {};
+		} finally {
+			if (seq === this.#tapSeq) this.readingNumber = false;
+		}
 	}
 
 	/** For a barcode found in the live camera image. */
@@ -114,8 +182,23 @@ export class SessionStore {
 		if (!nutrition || khPer100g === null) return;
 		this.fromSearch = false;
 		this.selectedVariantId = undefined;
-		this.selectedSubject = { ...nutrition, khPer100g };
+		this.selectedSubject = { ...nutrition, ...this.#fromPhoto(), khPer100g };
 		this.step = 'confirm';
+	}
+
+	/** What changes when the carbs come from the photo and not from the scan. */
+	#fromPhoto(): Partial<Extract<ConfirmationSubject, { kind: 'nutrition' }>> {
+		const { basis, portion } = this.#entry;
+		if (!this.labelPhoto || !basis) return {};
+		const unit = unitOf(basis);
+		return {
+			source: 'ocr',
+			sourceUrl: undefined,
+			implausible: undefined,
+			sugarPer100g: undefined,
+			isLiquid: unit === 'ml' || undefined,
+			...(isPortion(basis) && portion ? { servingGrams: portion, servingUnit: unit } : {}),
+		};
 	}
 
 	backToSuggestions(): void {
@@ -132,9 +215,23 @@ export class SessionStore {
 		this.result = null;
 		this.error = null;
 		this.selectedSubject = null;
+		this.#clearEntry();
+		this.step = 'capture';
+	}
+
+	#clearEntry(): void {
+		this.#clearTapped();
 		this.khText = '';
 		this.#scannedKhText = '';
-		this.step = 'capture';
+		this.basis = null;
+		this.portionText = '';
+	}
+
+	#clearTapped(): void {
+		this.#tapSeq += 1;
+		if (this.tapped?.cropUrl) URL.revokeObjectURL(this.tapped.cropUrl);
+		this.tapped = null;
+		this.readingNumber = false;
 	}
 
 	#setImage(file: File | null): void {
@@ -143,10 +240,14 @@ export class SessionStore {
 		this.#file = file;
 	}
 
-	#analyzePhoto(file: File, mode: AnalysisMode): Promise<void> {
+	#analyzePhoto(file: File, mode: AnalysisMode, secondFrame?: File): Promise<void> {
 		return this.#run('Bild wird geprüft…', (onProgress) => {
-			const { backend, enabledPacks, ocrRussian } = settingsStore;
-			return analyzeImage(file, { mode, backend, enabledPacks, ocrRussian }, onProgress);
+			const { backend, enabledPacks, ocrRussian, ocrEngine } = settingsStore;
+			return analyzeImage(
+				file,
+				{ mode, backend, enabledPacks, ocrRussian, ocrEngine, secondFrame },
+				onProgress
+			);
 		});
 	}
 
@@ -159,8 +260,7 @@ export class SessionStore {
 		this.result = null;
 		this.error = null;
 		this.selectedSubject = null;
-		this.khText = '';
-		this.#scannedKhText = '';
+		this.#clearEntry();
 		this.step = 'suggestions';
 
 		try {

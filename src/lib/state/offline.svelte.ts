@@ -1,24 +1,29 @@
 import { getModelCacheStatus, type CacheStatus } from '../core/ml/cache.ts';
-import { prepareOfflineModel } from '../core/ml/exclusive.ts';
-import { hasVisionModel } from '../core/ml/visionModel.ts';
+import { prepareOfflineModel, prepareOfflinePaddle } from '../core/ml/exclusive.ts';
+import { hasPaddleModels, PADDLE_BYTES } from '../core/ml/paddleModels.ts';
+import { hasVisionModel, MODEL_SPEC } from '../core/ml/visionModel.ts';
 import {
 	areAllCached,
 	CATALOG_ASSETS,
 	ensureCachedAsset,
+	PADDLE_ASSETS,
 	getOcrAssets,
 	isAppShellReady,
 	WASM_ASSETS,
 } from '../core/offlineAssets.ts';
 import { t } from './i18n.ts';
+import { settingsStore } from './settings.svelte.ts';
 
 export interface OfflineReadiness {
 	catalog: boolean;
 	wasm: boolean;
 	ocr: boolean;
 	model: boolean;
+	/** Only counts while the experimental label reader is on */
+	paddle?: boolean;
 }
 
-/** Share of the progress bar for the app's own files; the rest is the model. */
+/** Share of the progress bar for the app's own files; the rest is the models. */
 const ASSETS_SHARE = 0.4;
 
 export class OfflineStore {
@@ -44,12 +49,14 @@ export class OfflineStore {
 	async refresh(): Promise<void> {
 		const seq = ++this.#refreshSeq;
 		try {
-			const [cacheStatus, shell, catalog, wasm, ocr] = await Promise.all([
+			const usesPaddle = settingsStore.ocrEngine === 'paddle';
+			const [cacheStatus, shell, catalog, wasm, ocr, paddle] = await Promise.all([
 				getModelCacheStatus(),
 				isAppShellReady(),
 				areAllCached(CATALOG_ASSETS),
 				areAllCached(WASM_ASSETS),
 				areAllCached(getOcrAssets()),
+				usesPaddle && areAllCached(PADDLE_ASSETS),
 			]);
 			if (seq !== this.#refreshSeq) return;
 			this.cacheStatus = cacheStatus;
@@ -58,6 +65,7 @@ export class OfflineStore {
 				wasm,
 				ocr,
 				model: hasVisionModel(cacheStatus),
+				...(usesPaddle ? { paddle: paddle && hasPaddleModels(cacheStatus) } : {}),
 			};
 			if (this.isReady) this.error = null;
 		} catch {
@@ -83,14 +91,25 @@ export class OfflineStore {
 			// Optional: without it the browser may evict the files when storage runs low
 			await navigator.storage?.persist?.().catch(() => false);
 
-			const assets = [...CATALOG_ASSETS, ...WASM_ASSETS, ...getOcrAssets()];
+			const usesPaddle = settingsStore.ocrEngine === 'paddle';
+			const assets = [
+				...CATALOG_ASSETS,
+				...WASM_ASSETS,
+				...getOcrAssets(),
+				...(usesPaddle ? PADDLE_ASSETS : []),
+			];
 			for (const [index, url] of assets.entries()) {
 				await ensureCachedAsset(url);
 				this.progress = Math.max(this.progress, (ASSETS_SHARE * (index + 1)) / assets.length);
 			}
-			await prepareOfflineModel((ratio) => {
-				this.progress = ASSETS_SHARE + (1 - ASSETS_SHARE) * Math.min(1, ratio);
-			});
+			const modelBytes = MODEL_SPEC.bytes + (usesPaddle ? PADDLE_BYTES : 0);
+			const report = (bytes: number) => {
+				this.progress = ASSETS_SHARE + (1 - ASSETS_SHARE) * Math.min(1, bytes / modelBytes);
+			};
+			await prepareOfflineModel((ratio) => report(ratio * MODEL_SPEC.bytes));
+			if (usesPaddle) {
+				await prepareOfflinePaddle((ratio) => report(MODEL_SPEC.bytes + ratio * PADDLE_BYTES));
+			}
 
 			await this.refresh();
 			if (!this.isReady) throw new Error(t('Offline-Speicher konnte nicht bestätigt werden.'));

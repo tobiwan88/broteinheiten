@@ -1,11 +1,18 @@
 import { createWorker, OEM, PSM, type Page, type Worker as TesseractWorker } from 'tesseract.js';
-import type { BlsEntry, FoodItem, OcrNutritionResult } from '../../types/index.ts';
-import { loadBlsCatalog } from '../catalog/bls.ts';
-import { openLabelImage, renderPage } from './ocrImage.ts';
-import { readNutritionLabel, type LabelReading, type PageOptions } from './labelReading.ts';
-import { matchFoodsInOcrText } from './ocrTextMatcher.ts';
+import type { OcrNutritionResult } from '../../types/index.ts';
+import type { NumberSpot } from './numberSpot.ts';
+import { openLabelImage, renderPage, type LabelImage } from './ocrImage.ts';
+import {
+  isConfirmedBy,
+  readNutritionLabel,
+  rejectCarbs,
+  type LabelReading,
+  type PageOptions,
+} from './labelReading.ts';
+import { MAX_MS_BEFORE_SECOND_FRAME, SECOND_FRAME_TEXT_HEIGHT, toOcrResult } from './ocrResult.ts';
 import { readTableCrop, type RecognizeMode } from './tableCrop.ts';
 import type { OcrWord } from './tableLayout.ts';
+import { readTappedNumber, type TappedNumber } from './tappedNumber.ts';
 
 // Self-hosted Tesseract runtime + fast German/English/Russian language models (100% offline, no CDN)
 const TESSERACT_WORKER_PATH = '/tesseract/worker.min.js';
@@ -77,6 +84,7 @@ const MODES: Record<
   page: { segmentation: PSM.AUTO, characters: '' },
   sparse: { segmentation: PSM.SPARSE_TEXT, characters: '' },
   text: { segmentation: PSM.SINGLE_BLOCK, characters: '' },
+  line: { segmentation: PSM.SINGLE_LINE, characters: '' },
   digits: { segmentation: PSM.SINGLE_BLOCK, characters: '0123456789,.' },
 };
 
@@ -89,19 +97,35 @@ function wordsOf({ blocks }: Page): OcrWord[] {
   );
 }
 
-async function readLabel(file: Blob, includeRussian: boolean): Promise<LabelReading> {
+type RecognizePage = (blob: Blob, mode: keyof typeof MODES) => Promise<Page>;
+
+function recognizeWith(worker: TesseractWorker): RecognizePage {
+  return async (blob, mode) => {
+    const { segmentation, characters } = MODES[mode];
+    await worker.setParameters({
+      tessedit_pageseg_mode: segmentation,
+      tessedit_char_whitelist: characters,
+    });
+    return (await worker.recognize(blob, {}, { text: true, blocks: true })).data;
+  };
+}
+
+async function withLabelImage<T>(
+  file: Blob,
+  includeRussian: boolean,
+  read: (image: LabelImage, recognize: RecognizePage) => Promise<T>
+): Promise<T> {
   const image = await openLabelImage(file);
   try {
-    const worker = await getOcrWorker(includeRussian);
-    const recognize = async (blob: Blob, mode: keyof typeof MODES): Promise<Page> => {
-      const { segmentation, characters } = MODES[mode];
-      await worker.setParameters({
-        tessedit_pageseg_mode: segmentation,
-        tessedit_char_whitelist: characters,
-      });
-      return (await worker.recognize(blob, {}, { text: true, blocks: true })).data;
-    };
-    return await readNutritionLabel({
+    return await read(image, recognizeWith(await getOcrWorker(includeRussian)));
+  } finally {
+    image.dispose();
+  }
+}
+
+function readLabel(file: Blob, includeRussian: boolean): Promise<LabelReading> {
+  return withLabelImage(file, includeRussian, (image, recognize) =>
+    readNutritionLabel({
       width: image.width,
       height: image.height,
       readPage: async ({ layout, ...options }) => {
@@ -120,10 +144,34 @@ async function readLabel(file: Blob, includeRussian: boolean): Promise<LabelRead
         readTableCrop(image, region, words, textHeight, async (blob, mode) =>
           wordsOf(await recognize(blob, mode))
         ),
-    });
-  } finally {
-    image.dispose();
-  }
+    })
+  );
+}
+
+/** Reads the table once more in a second frame, taken moments after the first. */
+function isConfirmedInFrame(
+  frame: Blob,
+  reading: LabelReading,
+  { region, words }: NonNullable<LabelReading['table']>,
+  includeRussian: boolean
+): Promise<boolean> {
+  return withLabelImage(frame, includeRussian, async (image, recognize) =>
+    isConfirmedBy(
+      reading,
+      await readTableCrop(image, region, words, SECOND_FRAME_TEXT_HEIGHT, async (blob, mode) =>
+        wordsOf(await recognize(blob, mode))
+      )
+    )
+  );
+}
+
+/** Reads the number at the tapped spot of a photo. */
+export function runNumberOcr(file: Blob, spot: NumberSpot): Promise<TappedNumber> {
+  return enqueueOcr(async () => {
+    // Digits look the same in every language: a loaded worker will do
+    const recognize = recognizeWith(await (ocrWorkerPromise ?? getOcrWorker()));
+    return readTappedNumber(file, spot, async (blob, mode) => wordsOf(await recognize(blob, mode)));
+  });
 }
 
 function isMostlyLatin(text: string): boolean {
@@ -134,7 +182,9 @@ function isMostlyLatin(text: string): boolean {
 export function runOcr(
   file: Blob,
   onProgress?: (progress: number) => void,
-  includeRussian = false
+  includeRussian = false,
+  /** Another photo of the same label that has to agree, if the device is fast enough */
+  secondFrame?: Blob
 ): Promise<OcrNutritionResult> {
   return enqueueOcr(async () => {
     const startedAt = performance.now();
@@ -151,42 +201,16 @@ export function runOcr(
         const latin = await readLabel(file, false);
         if (latin.parsed.khPer100g !== undefined) reading = latin;
       }
-      const { rawText: chosenRawText, parsed: chosenParsed } = reading;
-
-      let matchedFoods: FoodItem[] | undefined;
-      if (chosenParsed.khPer100g === undefined && chosenRawText.trim().length >= 3) {
-        let blsEntries: BlsEntry[] = [];
-        try {
-          blsEntries = await loadBlsCatalog();
-        } catch {
-          blsEntries = [];
-        }
-        const hits = matchFoodsInOcrText(chosenRawText, blsEntries, 3);
-        if (hits.length > 0) {
-          matchedFoods = hits;
-        }
+      if (
+        secondFrame &&
+        reading.table &&
+        reading.parsed.khPer100g !== undefined &&
+        performance.now() - startedAt <= MAX_MS_BEFORE_SECOND_FRAME &&
+        !(await isConfirmedInFrame(secondFrame, reading, reading.table, includeRussian))
+      ) {
+        reading = rejectCarbs(reading);
       }
-
-      return {
-        rawText: chosenRawText,
-        khPer100g: chosenParsed.khPer100g,
-        sugarPer100g: chosenParsed.sugarPer100g,
-        fiberPer100g: chosenParsed.fiberPer100g,
-        kcalPer100g: chosenParsed.kcalPer100g,
-        servingGrams: chosenParsed.servingGrams,
-        servingUnit: chosenParsed.servingUnit,
-        khPerServing: chosenParsed.khPerServing,
-        isLiquid: chosenParsed.isLiquid,
-        confidence:
-          typeof reading.confidence === 'number' ? Math.round(reading.confidence) : undefined,
-        detectedLines: chosenParsed.detectedLines,
-        warnings: chosenParsed.warnings,
-        ingredients: chosenParsed.ingredients,
-        ...(matchedFoods ? { matchedFoods } : {}),
-        imageWidth: reading.width,
-        imageHeight: reading.height,
-        elapsedMs: Math.round(performance.now() - startedAt),
-      };
+      return await toOcrResult(reading, () => performance.now() - startedAt);
     } finally {
       activeProgressCallback = null;
     }

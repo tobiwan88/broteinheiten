@@ -4,7 +4,12 @@ import type { BarcodeResult, OcrNutritionResult } from '../../types/index.ts';
 
 const analyzeImage = vi.fn();
 const analyzeBarcode = vi.fn();
-vi.mock('../../core/ml/pipeline.ts', () => ({ analyzeImage, analyzeBarcode }));
+const runExclusiveNumberOcr = vi.fn();
+vi.mock('../../core/ml/pipeline.ts', () => ({
+	analyzeImage,
+	analyzeBarcode,
+	runExclusiveNumberOcr,
+}));
 
 const { SessionStore } = await import('../session.svelte.ts');
 const { SettingsStore, settingsStore } = await import('../settings.svelte.ts');
@@ -56,6 +61,81 @@ describe('nutrition values', () => {
 		);
 		await session.scanBarcode('4001');
 		expect(session.nutrition).toMatchObject({ servingUnit: 'ml', isLiquid: true });
+	});
+});
+
+describe('carbs from the photo', () => {
+	const spot = { x: 1, y: 1, reach: 1, angle: 0 };
+	const crop = new Blob(['x']);
+	const table = { centerX: 1, centerY: 1, width: 1, height: 1, angle: 0 };
+
+	it('are read where the user taps, without assuming what they refer to', async () => {
+		analyzeImage.mockResolvedValue(label({ table }));
+		await session.analyzeFile(photo);
+		expect(session.labelPhoto).toMatchObject({ table });
+		runExclusiveNumberOcr.mockResolvedValue({ value: 15.7, crop });
+		await session.readNumber(spot);
+		expect(session).toMatchObject({ khText: '15,7', basis: null, khPer100g: null, khEdited: false });
+		session.confirmNutrition();
+		expect(session.step).toBe('suggestions');
+
+		session.basis = 'portion-ml';
+		session.portionText = '30';
+		session.confirmNutrition();
+		expect(session.selectedSubject).toMatchObject({
+			source: 'ocr',
+			isLiquid: true,
+			servingGrams: 30,
+			servingUnit: 'ml',
+		});
+		expect(session.selectedSubject).toHaveProperty('khPer100g', (15.7 / 30) * 100);
+	});
+
+	it('replace the values of a contradictory product, but only if the table is in the photo', async () => {
+		const { barcode: product } = barcode({ implausible: true, sourceUrl: 'https://off', unit: 'ml' });
+		analyzeImage.mockResolvedValue({ ...label({}), barcode: product });
+		await session.analyzeFile(photo);
+		expect(session.labelPhoto).toBeNull();
+
+		analyzeImage.mockResolvedValue({ ...label({ table }), barcode: product });
+		await session.analyzeFile(photo);
+		session.khText = '10';
+		session.basis = '100g';
+		session.confirmNutrition();
+		const { selectedSubject: subject } = session;
+		expect(subject).toMatchObject({ khPer100g: 10, source: 'ocr' });
+		expect(subject).toHaveProperty('sourceUrl', undefined);
+		expect(subject).toHaveProperty('implausible', undefined);
+		expect(subject).toHaveProperty('isLiquid', undefined);
+	});
+
+	it('never overwrite what was typed meanwhile, nor arrive after a second tap', async () => {
+		analyzeImage.mockResolvedValue(label({}));
+		await session.analyzeFile(photo);
+		const finish: ((result: object) => void)[] = [];
+		runExclusiveNumberOcr.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+		const first = session.readNumber(spot);
+		const second = session.readNumber(spot);
+		finish[0]?.({ value: 1, crop });
+		await first;
+		expect(session).toMatchObject({ khText: '', readingNumber: true });
+		session.khText = '7';
+		finish[1]?.({ value: 2, crop });
+		await second;
+		expect(session).toMatchObject({ khText: '7', readingNumber: false, khEdited: true });
+	});
+
+	it('leave nothing behind', async () => {
+		const revoke = vi.spyOn(URL, 'revokeObjectURL');
+		analyzeImage.mockResolvedValue(label({}));
+		await session.analyzeFile(photo);
+		runExclusiveNumberOcr.mockResolvedValue({ value: 5, crop });
+		await session.readNumber(spot);
+		const urls = [session.imageUrl, session.tapped?.cropUrl];
+		session.reset();
+		expect(revoke.mock.calls.flat()).toEqual(expect.arrayContaining(urls));
+		expect(session).toMatchObject({ labelPhoto: null, tapped: null, khText: '', imageUrl: null });
+		revoke.mockRestore();
 	});
 });
 
@@ -140,6 +220,16 @@ describe('settings and formatting', () => {
 		settings.setOcrRussian(false);
 		expect(settings.ocrRussian).toBe(false);
 		expect(storage.getItem('be_ocr_russian')).toBe('false');
+		vi.unstubAllGlobals();
+	});
+
+	it('reads labels with Tesseract unless the lab chose otherwise', () => {
+		const storage = stubStorage();
+		expect(new SettingsStore().ocrEngine).toBe('tesseract');
+		new SettingsStore().setOcrEngine('paddle');
+		expect(new SettingsStore().ocrEngine).toBe('paddle');
+		storage.setItem('be_ocr_engine', 'other');
+		expect(new SettingsStore().ocrEngine).toBe('tesseract');
 		vi.unstubAllGlobals();
 	});
 

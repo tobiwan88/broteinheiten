@@ -1,5 +1,5 @@
 import { checkEnergy } from './energyCheck.ts';
-import { readLabelTable, type TablePass, type TableResult } from './labelTable.ts';
+import { readCarbCells, readLabelTable, type TablePass, type TableResult } from './labelTable.ts';
 import { mentionsPer100 } from './nutritionColumns.ts';
 import { parseNutritionText, type ParsedNutrition } from './nutritionParser.ts';
 import type { OcrImageOptions } from './ocrImage.ts';
@@ -34,6 +34,10 @@ export interface LabelReading {
   width: number;
   height: number;
   parsed: ParsedNutrition;
+  /** Where the nutrition table is, with the words found there */
+  table?: { region: TableRegion; words: OcrWord[] };
+  /** Read, but not confirmed: only good for doubting a value the user enters */
+  unconfirmedSugar?: number;
 }
 
 type ParsedPage = PageReading & { parsed: ParsedNutrition };
@@ -122,15 +126,16 @@ export async function readNutritionLabel(source: LabelSource): Promise<LabelRead
     pages.push(reading);
     return reading;
   };
+  let region: TableRegion | undefined;
+  let regionWords: OcrWord[] = [];
   const best = (): ParsedPage =>
     pages.reduce((a, b) => (b.parsed.detectedLines.length > a.parsed.detectedLines.length ? b : a));
   const finish = (parsed: ParsedNutrition): LabelReading => {
     const { rawText, confidence } = best();
-    return { rawText, confidence, width, height, parsed };
+    const table = region && { region, words: regionWords };
+    return { rawText, confidence, width, height, parsed, table };
   };
 
-  let region: TableRegion | undefined;
-  let regionWords: OcrWord[] = [];
   const locate = ({ words }: ParsedPage): void => {
     if (region) return;
     region = locateTable(words);
@@ -171,5 +176,24 @@ export async function readNutritionLabel(source: LabelSource): Promise<LabelRead
   const hasBasis = pages.some(({ rawText }) => mentionsPer100(rawText.split('\n')));
   return picked && hasBasis
     ? { ...finish(picked.parsed), rawText: picked.rawText }
-    : finish(withoutCarbs(best().parsed));
+    : rejectCarbs(finish(best().parsed));
+}
+
+/** Drops the values of a reading that turned out to be unreliable. */
+export function rejectCarbs(reading: LabelReading): LabelReading {
+  const { parsed } = reading;
+  return { ...reading, parsed: withoutCarbs(parsed), unconfirmedSugar: parsed.sugarPer100g };
+}
+
+/**
+ * Whether another photo of the same label, read once, supports the value. A pass without any carbs
+ * row says nothing, which is enough only for a value the table has already confirmed by itself.
+ */
+export function isConfirmedBy({ parsed }: LabelReading, pass: TablePass): boolean {
+  const { khPer100g, khPerServing, khSupport } = parsed;
+  const read = readCarbCells(pass);
+  if (read.length === 0) return khSupport === 'table';
+  return [khPer100g, khPerServing].some(
+    (expected) => expected !== undefined && read.some((value) => Math.abs(value - expected) < 0.06)
+  );
 }

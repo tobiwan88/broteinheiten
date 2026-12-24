@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readNutritionLabel, type PageOptions } from '../ml/labelReading.ts';
+import { isConfirmedBy, readNutritionLabel, rejectCarbs, type PageOptions } from '../ml/labelReading.ts';
 import type { TablePass } from '../ml/labelTable.ts';
 import type { OcrWord } from '../ml/tableLayout.ts';
 
@@ -157,5 +157,31 @@ describe('readNutritionLabel', () => {
         'Kohlenhydrate pro 100 g konnten nicht sicher erkannt werden.'
       );
     });
+  });
+});
+
+describe('second frame', () => {
+  const pass = (carbs: string): TablePass => ({ words: toWords(table(carbs)) });
+
+  it('has to show the same value', async () => {
+    const reading = await read({ block: table('50,0 g'), crop: table('50,0 g') });
+    expect(isConfirmedBy(reading, pass('50,0 g'))).toBe(true);
+    expect(isConfirmedBy(reading, pass('30,0 g'))).toBe(false);
+  });
+
+  it('that shows no carbs is enough for a value the table confirmed itself, and only for that', async () => {
+    const reading = await read({ block: table('50,0 g'), crop: table('50,0 g') });
+    const nothing = { words: [] };
+    expect(isConfirmedBy(reading, nothing)).toBe(true);
+    const { parsed } = reading;
+    expect(isConfirmedBy({ ...reading, parsed: { ...parsed, khSupport: 'energy' } }, nothing)).toBe(false);
+  });
+
+  it('that contradicts leaves no carbs, but the sugar to compare with', async () => {
+    const rejected = rejectCarbs(await read({ block: table('50,0 g'), crop: table('50,0 g') }));
+    expect(rejected.parsed.khPer100g).toBeUndefined();
+    expect(rejected.parsed.sugarPer100g).toBeUndefined();
+    expect(rejected.unconfirmedSugar).toBe(3.1);
+    expect(rejected.table).toBeDefined();
   });
 });

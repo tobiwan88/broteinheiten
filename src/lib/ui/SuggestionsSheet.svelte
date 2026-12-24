@@ -53,7 +53,7 @@
 	{title}
 	{subtitle}
 	closeLabel={t('Vorschläge schließen')}
-	maxHeight="min(64dvh, 560px)"
+	maxHeight={sessionStore.labelPhoto ? 'min(92dvh, 820px)' : 'min(64dvh, 560px)'}
 	{onClose}
 >
 	{#if sessionStore.analyzing}

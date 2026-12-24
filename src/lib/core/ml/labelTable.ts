@@ -120,6 +120,13 @@ function cellsFromText(nutrients: NutrientRow[]): TableCell[] {
   );
 }
 
+/** Everything the carbs rows of a pass may say, in any column. */
+export function readCarbCells({ words, numbers = [] }: TablePass): number[] {
+  return [...cellsFromText(findNutrientRows(layoutRows(words))), ...numbers]
+    .filter(({ kind }) => kind === 'carbs')
+    .flatMap(({ candidates }) => candidates.map(({ value }) => value));
+}
+
 /** Centers of the value columns from left to right. */
 function findColumns(cells: TableCell[], textHeight: number): number[] {
   const groups: number[][] = [];

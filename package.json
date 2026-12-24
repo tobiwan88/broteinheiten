@@ -13,7 +13,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p src/service-worker",
     "typecheck": "npm run check",
     "lint": "eslint .",
-    "test": "vitest run src",
+    "test": "vitest run --dir src",
     "test:e2e": "playwright test",
     "test:e2e:cold-start": "npm run build && BE_PRODUCTION_TEST=1 playwright test e2e/cold-start.spec.ts e2e/update.spec.ts --project=chromium",
     "test:e2e:offline": "playwright test e2e/offline.spec.ts",

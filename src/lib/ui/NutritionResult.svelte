@@ -9,6 +9,7 @@
 	import CarbsSource from './CarbsSource.svelte';
 	import FoodRow from './FoodRow.svelte';
 	import IngredientsCard from './IngredientsCard.svelte';
+	import LabelEntryForm from './LabelEntryForm.svelte';
 	import ScanProblemNotice from './ScanProblemNotice.svelte';
 
 	interface Props {
@@ -21,11 +22,12 @@
 	let { reading, ocr, onPickFood, onSearch }: Props = $props();
 
 	let problem = $derived(sessionStore.problem);
+	let photo = $derived(sessionStore.labelPhoto);
 	// Already typed values stay visible when coming back from the result sheet
 	let manualOpen = $state(sessionStore.khText !== '');
 	let inputEl = $state<HTMLInputElement | null>(null);
 
-	let showInput = $derived(!problem || manualOpen);
+	let showInput = $derived(!photo && (!problem || manualOpen));
 	let unit = $derived(t(reading.isLiquid ? 'ml' : 'g'));
 	let isInvalid = $derived(sessionStore.khText.trim() !== '' && sessionStore.khPer100g === null);
 
@@ -38,7 +40,9 @@
 	}
 </script>
 
-{#if problem}
+{#if photo}
+	<LabelEntryForm {photo} />
+{:else if problem}
 	<ScanProblemNotice
 		{problem}
 		onRetry={() => void sessionStore.retry()}

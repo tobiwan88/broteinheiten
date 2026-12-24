@@ -10,7 +10,7 @@
 > - **Threads:** `numThreads = 1` auf **allen** Plattformen, kein `SharedArrayBuffer`, kein COOP/COEP. WebGPU bleibt ein Versuchsschalter im Labor.
 > - **Offline:** App-Shell-Service-Worker in `src/service-worker/`; ORT, ZXing und Tesseract (deu/eng/rus) self-hosted. Nur das Vision-Modell kommt von HuggingFace und liegt danach in OPFS (Fallback: Cache API). Kompletter Offline-Download: ~70 MB.
 > - **Lebensmittelsuche:** vollständiger Import des BLS 4.0 (7.140 Einträge, `npm run import:bls4`).
-> - **Nicht umgesetzt:** PP-OCRv5, Cloud-Vision (Option B), YOLO-Auto-Cropper.
+> - **Nicht umgesetzt:** PP-OCR (gemessen und empfohlen, siehe Abschnitt 9), Cloud-Vision (Option B), YOLO-Auto-Cropper.
 
 ---
 
@@ -456,3 +456,93 @@ async function runWithCrashMarker<T>(phase: string, model: string, fn: () => Pro
 ---
 
 *Synthese der Recherche 2025/2026 inkl. Live-Benchmark-Befund aus `felixhrdyn/mobileclip2-s0-onnx`.*
+
+---
+
+## 9. Nachtrag 24.12.2026: PP-OCR gegen Tesseract, Russisch, automatische Schriftwahl
+
+Ersetzt die Schätzungen zu PP-OCR in Abschnitt 2.1. Gemessen in Chrome mit `onnxruntime-web` (WASM, ein Thread) und dem Tabellenleser der App (Stand `51228f6`). Skripte: `scripts/bench/ppocr/`, Daten: `.cache/` (nicht im Repo).
+
+**Empfehlung:** PP-OCRv6 tiny ersetzt Tesseract als Hauptleser, aber nur Werte übernehmen, die die Tabelle selbst belegt (`support === 'table'`). Für kyrillische Etiketten eslav PP-OCRv5 nachladen, Schrift pro Foto erkennen. Vor dem Einbau Speicher und Laufzeit auf einem iPhone messen.
+
+### 9.1 Lateinische Etiketten (richtig / falsch / kein Wert)
+
+| Leser | Modelle | 200 Fotos, Stichprobe | 345 Fotos, erst am Ende gemessen | 497 Fotos, alte Sets |
+| :--- | :--- | :--- | :--- | :--- |
+| Tesseract `deu` (heute) | 0,85 MB + Core 3,9 MB | 76 / 3 / 121 | 140 / 5 / 200 | 227 / 0 / 270 |
+| **PP-OCRv6 tiny, nur Tabellenwerte** | **6,2 MB** | **151 / 2 / 47** | **259 / 3 / 83** | **344 / 3 / 150** |
+| PP-OCRv6 tiny, alle Werte | 6,2 MB | 162 / 5 / 33 | 281 / 6 / 58 | 355 / 3 / 139 |
+| PP-OCRv5 mobile + latin | 12,9 MB | 140 / 3 / 57 | – | – |
+| PP-OCRv6 small | 31 MB | 158 / 4 / 38 | – | – |
+| Nur wenn Tesseract = v6 tiny | beide | 72 / 0 / 128 | 136 / 0 / 209 | 216 / 0 / 281 |
+| Tesseract, sonst v6 tiny | beide | 163 / 8 / 29 | 282 / 11 / 52 | 366 / 3 / 128 |
+
+Übereinstimmung ist am sichersten, liest aber weniger als Tesseract allein. Als Ersatzleser summieren sich die Fehler beider. PP-OCR-Fehler sind meist falsche Zeilen auf gewölbten Packungen (5,4 → 4,5), die Portionsspalte (36 → 72) oder ein verlorenes Komma, selten falsch gelesene Ziffern.
+
+### 9.2 Russische Etiketten (290 Fotos)
+
+Mit kyrillischen Nährwertnamen und einem Leser für Fließtext („белки 5,4 г, жиры …“), der nur Werte mit stimmiger Energiebilanz annimmt; beides fehlt der App noch.
+
+| Leser | Größe | richtig / falsch / kein Wert |
+| :--- | :--- | :--- |
+| App heute, `deu` | – | 12 / 0 / 278 |
+| App heute mit russischer Einstellung (`deu+eng+rus`), ohne Zusätze | 4,5 MB | 56 / 0 / 234 |
+| dieselbe, mit Zusätzen | 4,5 MB | 64 / 0 / 226 |
+| dieselbe, `rus` und `deu` aus `tessdata_best` (auf Integer umgerechnet) | 6,0 MB | 73 / 1 / 216 |
+| metrika-labs v6 tiny, kyrillisch | 2,5 MB | 132 / 1 / 157 |
+| cyrillic PP-OCRv5 | 8,1 MB | 143 / 1 / 146 |
+| **eslav PP-OCRv5** | **7,9 MB** | **140 / 0 / 150** |
+| metrika-labs v6 small, kyrillisch | 12,5 MB | 155 / 2 / 133 |
+
+PP-Zeilen mit det v6 tiny (+1,8 MB), alle Werte statt nur Tabellenwerte. `tessdata_best` im Original (Float) stürzt im ausgelieferten Tesseract-Core ab. eslav fehlen `ß` und kasachische Buchstaben, den v6-Modellen von metrika-labs `ß`. Letztere brauchen rechts aufgefüllte Zeilen (mind. 640 px), sonst fehlen Buchstaben.
+
+### 9.3 Schrifterkennung pro Foto (890 Fotos)
+
+Det v6 tiny bei 960 px, zwölf Zeilen mit dem kyrillischen Modell lesen, Buchstaben zählen, die es nur in einer Schrift gibt; ab 50 % kyrillisch, unter acht Buchstaben „unklar“.
+
+| Erkenner | kyrillisch (200) | lateinisch (630) | gemischt (57) |
+| :--- | :--- | :--- | :--- |
+| metrika v6 tiny | 196 richtig, 4 unklar | 617 richtig, 3 falsch, 10 unklar | 18 kyrillisch, 39 lateinisch |
+| cyrillic v5 | 196 richtig, 4 unklar | 623 richtig, 7 unklar | 12 kyrillisch, 45 lateinisch |
+
+Kein kyrillisches Etikett wurde für lateinisch gehalten. Aus den Einzelläufen zusammengesetzt (Schriftwahl, dann passender Leser, bei keinem Wert der andere): russische Sets 143 / 0 / 147 statt 39 / 0 / 251 nur mit dem lateinischen Modell. Lateinische Sets: ohne zweiten Versuch 3 von 448 richtigen Werten weniger, mit ihm keiner. Was eslav auf lateinischen Fotos ohne Wert liefert, ist nicht gemessen.
+
+### 9.4 Laufzeit, Speicher, Download
+
+- **Allein, 40 Fotos, M4-Desktop:** Tesseract Median 2,2 s, Spitze 762 MB; v6 tiny 2,0 s, 1.026 MB; v5 mobile 4,9 s, 1.140 MB. Das ist der ganze Seitenprozess samt Fotos, kein iPhone-Wert. Der Seitendurchlauf nutzt bis 1.920 px; 1.280 px sollte Speicher sparen, ist aber nicht gemessen.
+- **`onnxruntime-node`, ein Thread, Modelle einzeln mit leerem Bild:** det v6 tiny 129 ms (1.280 × 960), det v5 192 ms; pro Zeile v6 tiny 4 ms, eslav 18 ms. Die Trefferquoten stammen nur aus Chrome.
+- **Offline-Download:** det + lateinisch 6,2 MB, dazu metrika tiny zum Erkennen der Schrift 2,5 MB und eslav zum Lesen 7,9 MB: **16,6 MB**. Entfällt Tesseract, spart das rund 8,4 MB. Sparvariante nur mit metrika tiny: 8,7 MB, russische Sets 142 / 1 / 147. Die ORT-WASM ist für die Bilderkennung schon dabei.
+
+### 9.5 Einbau
+
+- **`src/lib/core/ml/paddle.worker.ts`:** eigener ORT-Worker (`wasm`, ein Thread, Speicher-Arena aus). Nachrichten `detect`, `recognize`, `release`; immer nur ein Erkennungsmodell geladen, Tensoren und Canvas sofort freigeben.
+- **`src/lib/core/ml/labelScript.ts`:** `detectScript(lines: string[]): 'latin' | 'cyrillic' | 'unclear'`, reine Funktion mit Unit-Tests.
+- **`src/lib/core/ml/paddleOcr.ts`:** liefert eine `LabelSource` für `readNutritionLabel`. Ablauf: det → zwölf Zeilen mit metrika tiny → freigeben → passendes Modell → bei „unklar“ oder keinem Wert das andere.
+- **`exclusive.ts`:** Paddle-Worker in dieselbe Sperre; vor der Bilderkennung beenden.
+- **`cache.ts`, `OfflineSetup`:** vier Modelle mit SHA-256 in OPFS. Einstellung `ocrRussian` entfällt.
+- **`tableLayout.ts`, `tableNutrients.ts`, `labelTable.ts`:** russische Namen in allen Fällen, `г/мл/ккал/кДж`, Fließtext-Leser (Vorlage `scripts/bench/ppocr/prose.mjs`).
+- **Reihenfolge:** iPhone-Messung → lateinischer Leser → Zeilenfehler auf gewölbten Packungen → Kyrillisch und Schriftwahl.
+
+### 9.6 Eingebaut als Versuch (24.12.2026)
+
+Schalter im Labor, standardmäßig aus (`be_ocr_engine`). Gemessen über den Weg der App (`runExclusiveOcr`, Leser `app:*` in `run.mjs`), richtig / falsch / kein Wert:
+
+| Leser | 1.042 lateinische Fotos | 290 russische Fotos |
+| :--- | :--- | :--- |
+| Tesseract (`deu`; russisch `deu+eng+rus`) | 443 / 8 / 591 | 56 / 0 / 234 |
+| **PP-OCR, nur Tabellenwerte** | **754 / 8 / 280** | **63 / 0 / 227** |
+
+- **Kyrillisches Modell:** nur mit Tabellenwerten eslav v5 64 / 0, cyrillic v5 63 / 0, metrika tiny 67 / 1, metrika small 73 / 1. Also eslav: kein falscher Wert, davon die meisten richtigen, und das kleinere der beiden. metrika tiny bestimmt nur die Schrift.
+- **Zweiter Versuch mit der anderen Schrift:** eslav las auf rein lateinischen Etiketten 5 von 31 Werten falsch. Seine Werte zählen darum nur, wenn es selbst mindestens acht kyrillische Buchstaben gelesen hat; ohne kyrillische Buchstaben in der Stichprobe entfällt der Versuch. Ohne diese Regel: 778 / 13 / 251. Sie entstand an denselben Fotos.
+- **Fließtext** wird auf kyrillischen Etiketten übergangen, der Leser aus `prose.mjs` ist nicht eingebaut. Er brächte mit eslav laut Einzellauf 135 / 0 / 155.
+- **Wortschatz:** `labelScript.ts` übersetzt kyrillische Namen und Einheiten vor dem Tabellenleser. Tesseract liest deshalb unverändert.
+- **Allein, je 40 Fotos, M4-Desktop:** deutsch PP-OCR Median 2,2 s, Spitze 875 MB, Tesseract 1,6 s, 730 MB; russisch 4,4 s, 975 MB gegen 3,9 s, 676 MB. PP-OCR startet dabei für jedes Foto neu. Auf dem iPhone noch nicht gemessen.
+
+### 9.7 Daten und Grenzen
+
+- **Deutsch:** 545 Fotos aus `openfoodfacts/nutrient-detection-layout` (von Hand annotiert, CC BY-SA 3.0). **Russisch:** 260 Fotos über `openfoodfacts/product-database` (Daten ODbL, Fotos CC BY-SA 3.0) und 30 kyrillische aus dem ersten Datensatz. Einen fertigen Datensatz russischer Nährwertetiketten mit geprüften Werten habe ich nicht gefunden.
+- **Referenzen:** nur dort am Foto geprüft und korrigiert, wo ein Leser widersprach; übrige Fehler sind möglich.
+- **Russische Zahlen sind eher zu günstig:** Namen und Fließtext-Leser entstanden an denselben Fotos.
+- **VLMs** (Granite-Docling, GLM-OCR, PaddleOCR-VL, SmolVLM) bleiben zu groß (ab etwa 170 MB) und können Zahlen erfinden.
+
+**Quellen (PP-OCR-Modelle alle Apache-2.0):** [v6 tiny det](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx) · [v6 tiny rec](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx) · [v6 small rec](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) · [v5 mobile det](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) · [latin v5](https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx) · [eslav v5](https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx) · [cyrillic v5](https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx) · [metrika v6 tiny](https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx) · [PP-OCRv6-Doku](http://www.paddleocr.ai/main/en/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html) · [Nährwert-Fotos](https://huggingface.co/datasets/openfoodfacts/nutrient-detection-layout) · [OFF-Datenbank](https://huggingface.co/datasets/openfoodfacts/product-database) · [ru-ocr-benchmark-hard](https://huggingface.co/datasets/metrika-labs/ru-ocr-benchmark-hard) · [Granite-Docling](https://huggingface.co/onnx-community/granite-docling-258M-ONNX) · [GLM-OCR](https://huggingface.co/onnx-community/GLM-OCR-ONNX)

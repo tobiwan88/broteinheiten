@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { usePaddle, watchPaddleModels } from './paddleModels.ts';
 
 // The dev server doesn't register the production service worker.
 test.skip(!process.env.BE_PRODUCTION_TEST, 'Run npm run test:e2e:cold-start');
@@ -46,4 +47,54 @@ test('optional setup survives a failed download and a cold offline launch', asyn
 	await offline.keyboard.press('Escape');
 	await upload.setInputFiles('e2e/fixtures/label-de.png');
 	await expect(offline.locator('.stat-tile.highlight')).toContainText('52');
+});
+
+test('the setup includes the experimental label reader only while it is on', async ({ context, page }) => {
+	test.setTimeout(240_000);
+	await context.addInitScript(() => {
+		Object.defineProperty(navigator, 'mediaDevices', { value: undefined });
+	});
+	const model = '.cache/mobileclip2/vision_model.onnx';
+	await context.route('**/vision_model.onnx', (route) =>
+		existsSync(model)
+			? route.fulfill({ path: model, headers: { 'Access-Control-Allow-Origin': '*' } })
+			: route.continue()
+	);
+	const models = await watchPaddleModels(context);
+	const cachedScripts = () =>
+		page.evaluate(async () => {
+			const found: string[] = [];
+			for (const name of await caches.keys()) {
+				for (const { url } of await (await caches.open(name)).keys()) if (url.includes('paddle.worker')) found.push(name);
+			}
+			return found;
+		});
+	const setUp = async () => {
+		await page.goto('/');
+		await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+		await page.getByRole('button', { name: 'Einstellungen' }).click();
+		await page.getByRole('button', { name: 'Offline bereitmachen' }).click();
+		await expect(page.getByText('Offline bereit', { exact: true })).toBeVisible({ timeout: 90_000 });
+	};
+
+	await setUp();
+	expect(models).toEqual([]);
+	expect(await cachedScripts()).toEqual([]);
+
+	await usePaddle(context);
+	await setUp();
+	expect(models).toHaveLength(7);
+	expect(await cachedScripts()).toEqual(['broteinheiten-runtime-v1']);
+
+	await page.close();
+	await context.unrouteAll();
+	await context.setOffline(true);
+	const offline = await context.newPage();
+	await offline.goto('/');
+	const upload = offline.locator('input[aria-label="Foto aus Mediathek wählen"]');
+	await upload.setInputFiles('e2e/fixtures/offline/label-de-serving.png');
+	await expect(offline.locator('.stat-tile.highlight')).toContainText('52,4', { timeout: 60_000 });
+	await offline.keyboard.press('Escape');
+	await upload.setInputFiles('e2e/fixtures/label-ru.png');
+	await expect(offline.locator('.stat-tile.highlight')).toContainText('79,0', { timeout: 60_000 });
 });

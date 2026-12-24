@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { t } from '#lib/state/i18n.ts';
+	import Camera from 'lucide-svelte/icons/camera';
 	import Search from 'lucide-svelte/icons/search';
 	import FoodIcon from './FoodIcon.svelte';
 
 	interface Props {
 		cameraReady: boolean;
+		/** The shutter takes a photo of a nutrition table */
+		labelMode?: boolean;
 		onOpenDrinks: () => void;
 		onCapture: () => void;
 		onOpenSearch: () => void;
@@ -14,6 +17,7 @@
 
 	let {
 		cameraReady,
+		labelMode = false,
 		onOpenDrinks,
 		onCapture,
 		onOpenSearch,
@@ -51,14 +55,18 @@
 		<button
 			type="button"
 			class="dock-side-action dock-center"
-			aria-label={t('Etikett oder Barcode scannen')}
+			aria-label={t(labelMode ? 'Nährwerttabelle aufnehmen' : 'Etikett oder Barcode scannen')}
 			tabindex={hidden ? -1 : 0}
 			onclick={handleLabelScanClick}
 		>
 			<span class="dock-glass-circle" aria-hidden="true">
-				<FoodIcon kind="barcode" size={20} />
+				{#if labelMode}
+					<Camera size={21} strokeWidth={1.5} />
+				{:else}
+					<FoodIcon kind="barcode" size={20} />
+				{/if}
 			</span>
-			<span class="dock-label">{t('Etikett')}</span>
+			<span class="dock-label">{t(labelMode ? 'Aufnehmen' : 'Etikett')}</span>
 		</button>
 
 		<button

@@ -54,9 +54,9 @@
 		preferencesOpen = false;
 	}
 
-	function handleAnalyzeFile(file: File) {
+	function handleAnalyzeFile(file: File, secondFrame?: File) {
 		closeSheets();
-		void sessionStore.analyzeFile(file);
+		void sessionStore.analyzeFile(file, secondFrame);
 	}
 
 	function handleLiveBarcode(code: string, format: string) {
@@ -131,6 +131,7 @@
 		dimmed={hasActiveSheet}
 		frozenImageUrl={sessionStore.imageUrl}
 		labelWanted={sessionStore.captureMode === 'label'}
+		onLabelWanted={(wanted) => (wanted ? sessionStore.photographLabel() : sessionStore.reset())}
 		hideSuggestions={toastMessage !== null}
 		onAnalyzeFile={handleAnalyzeFile}
 		onPickFood={handlePickFood}

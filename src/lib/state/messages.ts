@@ -2,6 +2,7 @@ import { blsMessages } from './blsMessages.ts';
 import { preferenceMessages } from './preferenceMessages.ts';
 import { savedMealMessages } from './savedMealMessages.ts';
 import { customFoodMessages } from './customFoodMessages.ts';
+import { labelMessages } from './labelMessages.ts';
 import { mealMessages } from './mealMessages.ts';
 import { resultMessages } from './resultMessages.ts';
 // German source text maps to English and Russian, in that order.
@@ -10,6 +11,7 @@ export const messages: Readonly<Record<string, readonly [string, string]>> = {
 	...preferenceMessages,
 	...savedMealMessages,
 	...customFoodMessages,
+	...labelMessages,
 	...mealMessages,
 	...resultMessages,
 	"Sprache": ["Language", "Язык"],
@@ -105,6 +107,7 @@ export const messages: Readonly<Record<string, readonly [string, string]>> = {
 	"Aus Zutaten allein werden keine BE geschätzt.": ["Ingredients alone aren’t enough to estimate BE.", "По одному составу BE не рассчитываются."],
 	"Kohlenhydrate pro 100": ["Carbs per 100", "Углеводы на 100"],
 	"prüfen / anpassen": ["check / adjust", "проверить / изменить"],
+	"z. B. 30": ["e.g. 30", "например, 30"],
 	"z. B. 52": ["e.g. 52", "например, 52"],
 	"Portion & BE wählen": ["Choose portion & BE", "Выбрать порцию и BE"],
 	"Doch loses Essen?": ["Check unpackaged food instead?", "Еда без упаковки?"],
@@ -662,7 +665,6 @@ export const messages: Readonly<Record<string, readonly [string, string]>> = {
 	"Version": ["Version", "Версия"],
 	"WebGPU (experimentell)": ["WebGPU (experimental)", "WebGPU (экспериментально)"],
 	"Erkennung wird vorbereitet…": ["Getting recognition ready…", "Подготовка распознавания…"],
-	"Nährwerttabelle fotografieren": ["Take a photo of the nutrition label", "Сфотографируйте таблицу пищевой ценности"],
 	"Etikett fotografieren": ["Photograph the label", "Сфотографировать этикетку"],
 	"Neues Foto aufnehmen": ["Take a new photo", "Сделать новое фото"],
 	"Selbst eingeben": ["Enter it yourself", "Ввести вручную"],

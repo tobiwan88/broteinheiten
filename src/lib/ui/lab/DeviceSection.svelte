@@ -26,6 +26,9 @@
 				['Basis-WASM', offlineStore.readiness.wasm],
 				['OCR-Dateien', offlineStore.readiness.ocr],
 				['Vision-Modell', offlineStore.readiness.model],
+				...(offlineStore.readiness.paddle === undefined
+					? []
+					: [['PP-OCR-Dateien', offlineStore.readiness.paddle] as const]),
 			] as const)
 				.map(([label, ready]) => `${t(label)}: ${t(ready ? 'Bereit' : 'Fehlt')}`)
 				.join(' · '),

@@ -1,5 +1,5 @@
 import { DEFAULT_ENABLED_PACKS, normalizeEnabledPacks } from '../core/catalog/foods.ts';
-import type { ExecutionBackend, FoodPackId, UnitMode } from '../types/index.ts';
+import type { ExecutionBackend, FoodPackId, OcrEngine, UnitMode } from '../types/index.ts';
 
 export type Language = 'de' | 'en' | 'ru';
 export type LanguageMode = 'auto' | Language;
@@ -12,6 +12,7 @@ const STORAGE_KEYS = {
 	backend: 'be_execution_backend',
 	enabledPacks: 'be_enabled_packs',
 	ocrRussian: 'be_ocr_russian',
+	ocrEngine: 'be_ocr_engine',
 } as const;
 
 const hasBrowser = (): boolean => typeof window !== 'undefined';
@@ -132,6 +133,11 @@ export class SettingsStore {
 		return this.#ocrRussianChoice ? this.#ocrRussianChoice === 'true' : this.language === 'ru';
 	}
 
+	/** Reader for nutrition labels; only the lab can change it */
+	ocrEngine = $state<OcrEngine>(
+		readStoredEnum(STORAGE_KEYS.ocrEngine, ['tesseract', 'paddle'] as const, 'tesseract')
+	);
+
 	setUnitMode(next: UnitMode): void {
 		this.unitMode = next;
 		writeStorage(STORAGE_KEYS.unitMode, next);
@@ -145,6 +151,11 @@ export class SettingsStore {
 	setOcrRussian(next: boolean): void {
 		this.#ocrRussianChoice = next ? 'true' : 'false';
 		writeStorage(STORAGE_KEYS.ocrRussian, this.#ocrRussianChoice);
+	}
+
+	setOcrEngine(next: OcrEngine): void {
+		this.ocrEngine = next;
+		writeStorage(STORAGE_KEYS.ocrEngine, next);
 	}
 
 	togglePack(packId: FoodPackId): void {

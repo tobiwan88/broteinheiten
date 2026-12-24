@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BenchmarkRun, OcrEngine } from '../../types/index.ts';
+import { summarizeReaders } from '../observability/diagnostics.ts';
 import { clearSpans, getSpanSummary, getSpans, startSpan } from '../observability/spans.ts';
 
 describe('observability spans', () => {
@@ -84,5 +86,19 @@ describe('observability spans', () => {
 		clearSpans();
 		expect(getSpans()).toHaveLength(0);
 		expect(getSpanSummary()).toEqual([]);
+	});
+});
+
+describe('summarizeReaders', () => {
+	it('compares the label readers and ignores other runs', () => {
+		const run = (ocr?: BenchmarkRun['ocr']) => ({ ocr }) as BenchmarkRun;
+		const read = (engine: OcrEngine, elapsedMs: number, hasValue = true) => run({ engine, elapsedMs, hasValue });
+		expect(
+			summarizeReaders([run(), read('paddle', 900), read('tesseract', 50), read('paddle', 300, false), read('paddle', 500)])
+		).toEqual([
+			{ engine: 'tesseract', count: 1, withValue: 1, p50Ms: 50, p95Ms: 50, maxMs: 50 },
+			{ engine: 'paddle', count: 3, withValue: 2, p50Ms: 500, p95Ms: 500, maxMs: 900 },
+		]);
+		expect(summarizeReaders([run()])).toEqual([]);
 	});
 });

@@ -1,3 +1,5 @@
+import type { PhotoRegion } from '../../types/index.ts';
+
 /** A recognized word with its box in pixels of the recognized image. */
 export interface OcrWord {
   text: string;
@@ -166,13 +168,7 @@ export function rowText(row: OcrWord[]): string {
 }
 
 /** Part of the image that holds the nutrition table, in pixels of the recognized image. */
-export interface TableRegion {
-  centerX: number;
-  centerY: number;
-  width: number;
-  height: number;
-  /** Clockwise tilt of the text in radians */
-  angle: number;
+export interface TableRegion extends PhotoRegion {
   /** Typical height of a word */
   textHeight: number;
 }
@@ -319,4 +315,22 @@ export function toRegion(words: OcrWord[], region: TableRegion): OcrWord[] {
       y1: y + halfHeight,
     };
   });
+}
+
+/**
+ * The region in the photo as taken, when `region` is from the photo turned counterclockwise by
+ * `quarter` quarters, which made it `turned` in size.
+ */
+export function turnRegion<T extends PhotoRegion>(
+  region: T,
+  turned: { width: number; height: number },
+  quarter: number
+): T {
+  let { centerX, centerY } = region;
+  let { width, height } = turned;
+  for (let i = 0; i < quarter; i++) {
+    [centerX, centerY] = [height - centerY, centerX];
+    [width, height] = [height, width];
+  }
+  return { ...region, centerX, centerY, angle: region.angle + (quarter * Math.PI) / 2 };
 }

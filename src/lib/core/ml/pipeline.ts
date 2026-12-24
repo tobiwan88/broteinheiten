@@ -4,6 +4,7 @@ import type {
   BenchmarkRun,
   ExecutionBackend,
   FoodPackId,
+  OcrEngine,
   OcrNutritionResult,
   RouteTarget,
   VisionCandidate,
@@ -15,7 +16,7 @@ import { startSpan } from '../observability/spans.ts';
 import { runExclusiveOcr, runExclusiveVision, type OnProgress } from './exclusive.ts';
 import { runPrecheck } from './precheck.ts';
 
-export { releaseMlResources, type AnalysisProgress } from './exclusive.ts';
+export { releaseMlResources, runExclusiveNumberOcr, type AnalysisProgress } from './exclusive.ts';
 
 const ANCHOR_LABEL_MARGIN = 0.03;
 
@@ -24,6 +25,9 @@ export interface AnalysisOptions {
   backend: ExecutionBackend;
   enabledPacks?: FoodPackId[];
   ocrRussian?: boolean;
+  ocrEngine?: OcrEngine;
+  /** Taken moments after the photo; a label reading has to hold in both */
+  secondFrame?: Blob;
 }
 
 export interface AnalysisResult {
@@ -92,11 +96,21 @@ async function readBarcode({ file, metrics, onProgress }: Scan): Promise<Barcode
 }
 
 async function readLabel({ file, options, metrics, onProgress }: Scan): Promise<OcrNutritionResult> {
-  const includeRussian = options.ocrRussian ?? false;
+  const engine = options.ocrEngine ?? 'tesseract';
+  const includeRussian = engine === 'tesseract' && (options.ocrRussian ?? false);
+  if (engine === 'paddle') metrics.notes.push('OCR: PP-OCR');
   onProgress?.({ message: 'Lese Nährwerttabelle…', progress: 0 });
-  const span = startSpan('pipeline.ocr', { includeRussian });
-  const ocr = await runExclusiveOcr(file, includeRussian, onProgress).finally(() => span.end());
+  const span = startSpan('pipeline.ocr', { engine, includeRussian });
+  const ocr = await runExclusiveOcr(
+    file,
+    { engine, includeRussian },
+    onProgress,
+    options.secondFrame
+  ).finally(() => span.end());
   metrics.inferenceMs += ocr.elapsedMs;
+  metrics.ocr = { engine, elapsedMs: ocr.elapsedMs, hasValue: ocr.khPer100g !== undefined };
+  if (ocr.modelDownloadMs) metrics.modelDownloadMs = ocr.modelDownloadMs;
+  if (ocr.script) metrics.notes.push(`Schrift: ${ocr.script}`);
   metrics.imageWidth = ocr.imageWidth;
   metrics.imageHeight = ocr.imageHeight;
   if (includeRussian) metrics.notes.push('OCR: deu+eng+rus');
@@ -187,7 +201,9 @@ export async function analyzeImage(
 ): Promise<AnalysisResult> {
   const { mode, backend } = options;
   const metrics = startMetrics(mode === 'food' ? 'food' : 'label', mode, backend);
-  const crashToken = markInferenceStart(`analyze:${mode}:${backend}`);
+  // Says after a crash whether the experimental reader was on
+  const reader = options.ocrEngine === 'paddle' ? ':paddle' : '';
+  const crashToken = markInferenceStart(`analyze:${mode}:${backend}${reader}`);
   const span = startSpan('pipeline.total', { mode, backend });
   try {
     const result = await runCascade({ file, options, metrics, onProgress });

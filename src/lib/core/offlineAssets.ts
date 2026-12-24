@@ -1,3 +1,4 @@
+import paddleWorkerUrl from './ml/paddle.worker.ts?worker&url';
 import { RUNTIME_CACHE_NAME } from '../../service-worker/runtimeCache.ts';
 
 const SHELL_CACHE_PREFIX = 'be-shell-';
@@ -21,6 +22,9 @@ export const WASM_ASSETS = [
 	'/ort/ort-wasm-simd-threaded.wasm',
 	'/wasm/zxing_reader.wasm',
 ] as const;
+
+/** The service worker leaves this script out of the app shell, as few devices need it. */
+export const PADDLE_ASSETS = [paddleWorkerUrl] as const;
 
 export function getOcrAssets(): readonly string[] {
 	return [

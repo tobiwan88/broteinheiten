@@ -1,4 +1,4 @@
-import type { BenchmarkRun, DeviceDiagnostics, TelemetrySnapshot } from '../../types/index.ts';
+import type { BenchmarkRun, DeviceDiagnostics, OcrEngine, TelemetrySnapshot } from '../../types/index.ts';
 import { getSpanSummary, getSpans } from './spans.ts';
 import { getVitalsSnapshot } from './vitals.ts';
 
@@ -180,6 +180,17 @@ function isOptionalString(v: unknown): boolean {
   return v === undefined || typeof v === 'string';
 }
 
+function isOptionalReading(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!v || typeof v !== 'object') return false;
+  const { engine, elapsedMs, hasValue } = v as Record<string, unknown>;
+  return (
+    (engine === 'tesseract' || engine === 'paddle') &&
+    isFiniteNum(elapsedMs) &&
+    typeof hasValue === 'boolean'
+  );
+}
+
 function isValidBenchmarkRun(value: unknown): value is BenchmarkRun {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const obj = value as Record<string, unknown>;
@@ -201,6 +212,7 @@ function isValidBenchmarkRun(value: unknown): value is BenchmarkRun {
     isFiniteNum(obj.totalMs) &&
     isFiniteNum(obj.imageWidth) &&
     isFiniteNum(obj.imageHeight) &&
+    isOptionalReading(obj.ocr) &&
     isOptionalString(obj.notes) &&
     isOptionalString(obj.error)
   );
@@ -232,6 +244,33 @@ function percentile(sorted: number[], p: number): number {
   if (sorted.length === 0) return 0;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
   return sorted[idx] ?? 0;
+}
+
+export interface ReaderSummary {
+  engine: OcrEngine;
+  count: number;
+  /** Readings with a carb value */
+  withValue: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+/** How long each label reader took, so that both can be compared on the same device. */
+export function summarizeReaders(runs: BenchmarkRun[]): ReaderSummary[] {
+  return (['tesseract', 'paddle'] as const).flatMap((engine) => {
+    const readings = runs.flatMap(({ ocr }) => (ocr?.engine === engine ? [ocr] : []));
+    if (readings.length === 0) return [];
+    const sorted = readings.map(({ elapsedMs }) => elapsedMs).sort((a, b) => a - b);
+    return {
+      engine,
+      count: readings.length,
+      withValue: readings.filter(({ hasValue }) => hasValue).length,
+      p50Ms: percentile(sorted, 0.5),
+      p95Ms: percentile(sorted, 0.95),
+      maxMs: sorted.at(-1) ?? 0,
+    };
+  });
 }
 
 function buildSummaryByRoute(runs: BenchmarkRun[]): TelemetrySnapshot['summaryByRoute'] {

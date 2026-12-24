@@ -21,8 +21,8 @@ import {
 import { cutRow, parseCell, readCell, type NumberCell } from './tableNumbers.ts';
 import { findNutrientRows, type NutrientRow } from './tableNutrients.ts';
 
-/** `text`: a uniform block of text; `digits`: the same, but numbers only */
-export type RecognizeMode = 'text' | 'digits';
+/** `text`: a uniform block of text; `digits`: the same, but numbers only; `line`: a single line */
+export type RecognizeMode = 'text' | 'digits' | 'line';
 export type Recognize = (image: Blob, mode: RecognizeMode) => Promise<OcrWord[]>;
 
 const MAX_SCALE = 4;
@@ -43,11 +43,11 @@ const scaleWords = (words: OcrWord[], factor: number, shiftY = 0): OcrWord[] =>
   }));
 
 /** Reads numbers cut out of the table, one per line, so that nothing around them interferes. */
-async function readNumbers(
+export async function readNumbers(
   crop: HTMLCanvasElement,
-  numbers: CellNumber[],
+  numbers: NumberCell[],
   recognize: Recognize
-): Promise<TableCell[]> {
+): Promise<(number | undefined)[]> {
   if (numbers.length === 0) return [];
   const lineHeight = DIGIT_HEIGHT * 2;
   const top = (i: number): number => lineHeight * i + DIGIT_HEIGHT * 0.6;
@@ -81,7 +81,7 @@ async function readNumbers(
   } finally {
     releaseCanvas(canvas);
   }
-  return numbers.flatMap((number, i) => {
+  return numbers.map((number, i) => {
     const text = words
       .filter(
         ({ y0, y1 }) => Math.abs((y0 + y1) / 2 - top(i) - DIGIT_HEIGHT / 2) < DIGIT_HEIGHT * 0.8
@@ -89,10 +89,7 @@ async function readNumbers(
       .sort((a, b) => a.x0 - b.x0)
       .map((word) => word.text)
       .join('');
-    const value = readCell(number, text);
-    if (value === undefined) return [];
-    const { kind, row, x0, x1 } = number;
-    return [{ kind, row, x: (x0 + x1) / 2, candidates: [{ value, cost: 0 }] }];
+    return readCell(number, text);
   });
 }
 
@@ -205,17 +202,19 @@ export async function readTableCrop(
     const rowHeight =
       median(rows.map(({ row }) => median(row.map(({ y0, y1 }) => y1 - y0)))) || letters;
     const first = rows.find(({ kind }) => kind !== 'other');
-    const numbers = await readNumbers(
-      canvas,
-      cutNumbers(text, rows, rowHeight, estimateSlope(words)),
-      recognize
-    );
+    const cells = cutNumbers(text, rows, rowHeight, estimateSlope(words));
+    const values = await readNumbers(canvas, cells, recognize);
+    const numbers = cells.flatMap(({ kind, row, x0, x1 }, i): TableCell[] => {
+      const value = values[i];
+      if (value === undefined) return [];
+      return [{ kind, row, x: (x0 + x1) / 2 / scale, candidates: [{ value, cost: 0 }] }];
+    });
     const headings = first
       ? await readHeadings(gray, opposite, first.y - rowHeight * 0.6, letters, recognize)
       : [];
     return {
       words: scaleWords(words, 1 / scale),
-      numbers: numbers.map((cell) => ({ ...cell, x: cell.x / scale })),
+      numbers,
       headings: headings.map((heading) => scaleWords(heading, 1 / scale)),
     };
   } finally {

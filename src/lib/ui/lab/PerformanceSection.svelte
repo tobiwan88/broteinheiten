@@ -1,11 +1,23 @@
 <script lang="ts">
+	import {
+		getBenchmarkHistory,
+		summarizeReaders,
+	} from '#lib/core/observability/diagnostics.ts';
 	import { clearSpans, getSpanSummary } from '#lib/core/observability/spans.ts';
 	import { getVitalsSnapshot } from '#lib/core/observability/vitals.ts';
 	import { decimal, t } from '#lib/state/i18n.ts';
+	import { offlineStore } from '#lib/state/offline.svelte.ts';
+	import { settingsStore } from '#lib/state/settings.svelte.ts';
+	import ToggleRow from '../ToggleRow.svelte';
 	import LabSection from './LabSection.svelte';
 
 	let { onFeedback }: { onFeedback: (text: string) => void } = $props();
 
+	const READERS = { tesseract: 'Tesseract', paddle: 'PP-OCR' } as const;
+
+	const runs = getBenchmarkHistory();
+	const readers = summarizeReaders(runs);
+	const latest = runs.find(({ ocr }) => ocr)?.ocr;
 	const vitals = getVitalsSnapshot();
 	const vitalTiles = [
 		['FCP', formatMs(vitals.fcpMs)],
@@ -20,12 +32,55 @@
 		return value === undefined || !Number.isFinite(value) ? '–' : `${Math.round(value)} ms`;
 	}
 
+	function handleReader(usePaddle: boolean) {
+		settingsStore.setOcrEngine(usePaddle ? 'paddle' : 'tesseract');
+		void offlineStore.refresh();
+	}
+
 	function handleClear() {
 		clearSpans();
 		spans = getSpanSummary();
 		onFeedback(t('Spans geleert.'));
 	}
 </script>
+
+<LabSection title={t('Etiketten lesen')}>
+	<ToggleRow
+		label={t('PP-OCR statt Tesseract (experimentell)')}
+		description={t('Erkennt die Schrift selbst. Lädt beim ersten Lesen bis zu 17 MB.')}
+		checked={settingsStore.ocrEngine === 'paddle'}
+		onChange={handleReader}
+	/>
+	{#if latest}
+		<div class="spans-table-wrap">
+			<table class="spans-table tabular">
+				<thead>
+					<tr>
+						<th>{t('Leser')}</th><th>P50</th><th>P95</th><th>Max</th><th>{t('Wert')}</th><th>n</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each readers as entry (entry.engine)}
+						<tr>
+							<td>{READERS[entry.engine]}</td>
+							<td>{formatMs(entry.p50Ms)}</td>
+							<td>{formatMs(entry.p95Ms)}</td>
+							<td>{formatMs(entry.maxMs)}</td>
+							<td>{entry.withValue}</td>
+							<td>{entry.count}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<p class="tabular">
+			{t('Zuletzt')}: {READERS[latest.engine]} · {formatMs(latest.elapsedMs)}.
+			{t('Dauer ohne Downloads. „Wert“: Lesungen mit Kohlenhydratwert.')}
+		</p>
+	{:else}
+		<p>{t('Noch kein Etikett gelesen.')}</p>
+	{/if}
+</LabSection>
 
 <LabSection title="Web Vitals">
 	<dl class="vitals-grid">

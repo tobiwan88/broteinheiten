@@ -103,6 +103,19 @@ export interface ParsedIngredients {
   lowCarbHints: string[];
 }
 
+/** Part of a photo in its pixels */
+export interface PhotoRegion {
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+  /** Clockwise tilt in radians */
+  angle: number;
+}
+
+/** Reads nutrition labels; `paddle` is an experiment that has to be switched on in the lab. */
+export type OcrEngine = 'tesseract' | 'paddle';
+
 export interface OcrNutritionResult {
   rawText: string;
   khPer100g?: number;
@@ -120,9 +133,17 @@ export interface OcrNutritionResult {
   warnings: string[];
   ingredients?: ParsedIngredients;
   matchedFoods?: FoodItem[];
+  /** Where the nutrition table is in the photo, if it was found */
+  table?: PhotoRegion;
+  /** Read without confirmation: only good for doubting a value the user enters */
+  unconfirmedSugar?: number;
   imageWidth: number;
   imageHeight: number;
+  /** Without downloads */
   elapsedMs: number;
+  /** Only set by PP-OCR, which finds out the script by itself */
+  script?: 'latin' | 'cyrillic';
+  modelDownloadMs?: number;
 }
 
 export interface VisionCandidate {
@@ -166,6 +187,8 @@ export interface BenchmarkRun {
   totalMs: number;
   imageWidth: number;
   imageHeight: number;
+  /** Set when a label was read */
+  ocr?: { engine: OcrEngine; elapsedMs: number; hasValue: boolean };
   notes?: string;
   error?: string;
 }

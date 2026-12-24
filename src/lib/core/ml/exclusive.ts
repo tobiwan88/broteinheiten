@@ -1,4 +1,6 @@
-import type { ExecutionBackend, FoodPackId, OcrNutritionResult } from '../../types/index.ts';
+import type { ExecutionBackend, FoodPackId, OcrEngine, OcrNutritionResult } from '../../types/index.ts';
+import type { NumberSpot } from './numberSpot.ts';
+import type { TappedNumber } from './tappedNumber.ts';
 import {
   prepareVisionModel,
   runLiveVisionFrame,
@@ -23,9 +25,11 @@ function describeVisionProgress({ stage, progress }: VisionProgress): AnalysisPr
   return { message: `Erkennung wird vorbereitet…${percent}`, progress };
 }
 
-let ocrModulePromise: Promise<typeof import('./ocr.ts')> | null = null;
+type OcrModule = typeof import('./ocr.ts');
 
-function loadOcrModule(): Promise<typeof import('./ocr.ts')> {
+let ocrModulePromise: Promise<OcrModule> | null = null;
+
+function loadOcrModule(): Promise<OcrModule> {
   if (!ocrModulePromise) {
     ocrModulePromise = import('./ocr.ts').catch((err) => {
       ocrModulePromise = null;
@@ -41,6 +45,21 @@ async function terminateOcrIfLoaded(): Promise<void> {
   if (mod) {
     await mod.terminateOcrWorker();
   }
+}
+
+type PaddleModule = typeof import('./paddleOcr.ts');
+
+/** Set once the experimental reader was used. Its worker never outlives a task. */
+let paddleModule: PaddleModule | null = null;
+
+async function loadPaddleModule(): Promise<PaddleModule> {
+  paddleModule ??= await import('./paddleOcr.ts');
+  return paddleModule;
+}
+
+function terminatePreemptible(): void {
+  terminateVisionWorker();
+  paddleModule?.terminatePaddleWorker();
 }
 
 let mlQueue: Promise<void> = Promise.resolve();
@@ -82,6 +101,20 @@ export function prepareOfflineModel(onProgress: (progress: number) => void): Pro
   );
 }
 
+/** Downloads the models of the experimental label reader. */
+export function prepareOfflinePaddle(onProgress: (progress: number) => void): Promise<void> {
+  return enqueuePreemptibleMl(
+    async () => {
+      terminateVisionWorker();
+      const { preparePaddleModels } = await loadPaddleModule();
+      await preparePaddleModels(onProgress);
+    },
+    () => {
+      throw new Error('Paddle-Worker wurde beendet.');
+    }
+  );
+}
+
 export function runExclusiveLiveFrame(
   video: HTMLVideoElement,
   options: LiveVisionOptions,
@@ -112,21 +145,45 @@ export function runExclusiveVision(
 
 export function runExclusiveOcr(
   file: Blob,
-  includeRussian: boolean,
-  onProgress?: OnProgress
+  { engine, includeRussian }: { engine: OcrEngine; includeRussian: boolean },
+  onProgress?: OnProgress,
+  secondFrame?: Blob
 ): Promise<OcrNutritionResult> {
+  const onRead = (progress: number): void =>
+    onProgress?.({ message: `Lese Text… ${Math.round(progress * 100)} %`, progress });
+  if (engine === 'paddle') {
+    return enqueueReading(async () => {
+      await terminateOcrIfLoaded();
+      const { runPaddleOcr } = await loadPaddleModule();
+      return runPaddleOcr(
+        file,
+        (stage, progress) =>
+          stage === 'read'
+            ? onRead(progress)
+            : onProgress?.(describeVisionProgress({ stage, message: '', progress })),
+        secondFrame
+      );
+    });
+  }
+  return enqueueOcrTask(({ runOcr }) => runOcr(file, onRead, includeRussian, secondFrame));
+}
+
+/** Reads the number at a tapped spot of the photo, always with Tesseract. */
+export function runExclusiveNumberOcr(file: Blob, spot: NumberSpot): Promise<TappedNumber> {
+  return enqueueOcrTask(({ runNumberOcr }) => runNumberOcr(file, spot));
+}
+
+function enqueueOcrTask<T>(task: (ocr: OcrModule) => Promise<T>): Promise<T> {
+  return enqueueReading(async () => task(await loadOcrModule()));
+}
+
+function enqueueReading<T>(task: () => Promise<T>): Promise<T> {
   ocrRequests += 1;
-  if (preemptibleRunning) terminateVisionWorker();
-  return enqueueExclusiveMl(async () => {
-    // Terminate Vision worker before booting Tesseract WASM to avoid iOS Jetsam kills
+  if (preemptibleRunning) terminatePreemptible();
+  return enqueueExclusiveMl(() => {
+    // Terminate Vision worker before booting another WASM heap to avoid iOS Jetsam kills
     terminateVisionWorker();
-    const { runOcr } = await loadOcrModule();
-    return runOcr(
-      file,
-      (progress) =>
-        onProgress?.({ message: `Lese Text… ${Math.round(progress * 100)} %`, progress }),
-      includeRussian
-    );
+    return task();
   });
 }
 
@@ -134,6 +191,6 @@ export function runExclusiveOcr(
  * Beendet Vision- und OCR-Worker sofort, um RAM (insb. auf iOS Safari) freizugeben.
  */
 export async function releaseMlResources(): Promise<void> {
-  terminateVisionWorker();
+  terminatePreemptible();
   await terminateOcrIfLoaded();
 }

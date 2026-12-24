@@ -18,6 +18,9 @@ const EXCLUDED_PRECACHE_PATHS = new Set(['/sw.js', '/service-worker.js']);
 const IMMUTABLE_PREFIX = '/_app/immutable/';
 const RUNTIME_PREFIXES = ['/ort/', '/wasm/', '/tesseract/', '/tessdata/'];
 
+/** Script of the experimental label reader: loaded when used, stored by the offline setup. */
+const OPTIONAL_PATH = /\/paddle\.worker-[\w-]+\.js$/;
+
 function toRootPath(rawPath: string): string {
 	return rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 }
@@ -35,7 +38,7 @@ function shouldPrecacheAsset(rawPath: string): boolean {
 /** Every file of this version except the start page, which `installShell` stores last. */
 const PRECACHE_URLS = Array.from(
 	new Set([
-		...immutable.map((entry) => toRootPath(entry.path)),
+		...immutable.map((entry) => toRootPath(entry.path)).filter((path) => !OPTIONAL_PATH.test(path)),
 		...assets.filter((entry) => shouldPrecacheAsset(entry.path)).map((entry) => toRootPath(entry.path)),
 	])
 );

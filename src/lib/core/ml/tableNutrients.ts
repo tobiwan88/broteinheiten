@@ -104,7 +104,8 @@ const NAMES: Record<RowKind, string[]> = {
 };
 const EXACT_ONLY_LENGTH = 4;
 
-function kindOfWord(text: string): RowKind | undefined {
+/** What a single word names, tolerating misread letters. */
+export function nutrientOf(text: string): RowKind | undefined {
   for (const part of text.toLowerCase().split(/[^\p{L}]+/u)) {
     if (part.length < 3) continue;
     let best: RowKind | undefined;
@@ -142,7 +143,7 @@ export function findNutrientRows(rows: OcrWord[][]): NutrientRow[] {
     let kind: RowKind | undefined;
     let end: OcrWord | undefined;
     for (const word of row) {
-      const own = kindOfWord(word.text);
+      const own = nutrientOf(word.text);
       // The first name counts: "Fett, davon gesättigte Fettsäuren" belongs to the saturates
       if (own && (kind === undefined || own === 'other' || (kind === 'carbs' && own === 'sugar'))) {
         kind = own;

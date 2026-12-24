@@ -28,14 +28,14 @@ npm run bench:ocr / bench:vision  # Recognition benchmarks (run the matching :fe
 ## Critical Invariants
 1. **Imports:** Always use **`#lib/*`** (`package.json` `imports`), never `$lib/*`.
 2. **Vision preprocessing (`vision.ts`, `scripts/build-embeddings.mjs`):** `timm/MobileCLIP2-S0-OpenCLIP` **FP32 only** with raw RGB `[0, 1]` (`IMAGE_MEAN = [0, 0, 0]`, `IMAGE_STD = [1, 1, 1]`). Do not apply ImageNet normalization or re-enable INT8.
-3. **iOS Safari memory hygiene:** Single-threaded WASM (`numThreads = 1`, `simd = true`, `proxy = false`, `wasmPaths = '/ort/'`) in `vision.worker.ts`; no `SharedArrayBuffer` / COOP-COEP; never keep Vision and OCR workers loaded simultaneously; dispose tensors, close `ImageBitmap`, and reset temporary canvases (`width = 0; height = 0`).
+3. **iOS Safari memory hygiene:** Single-threaded WASM (`numThreads = 1`, `simd = true`, `proxy = false`, `wasmPaths = '/ort/'`) in `vision.worker.ts`; no `SharedArrayBuffer` / COOP-COEP; never keep Vision, Tesseract and PP-OCR (`paddle.worker.ts`) loaded simultaneously (`exclusive.ts` ends one before the next; the PP-OCR worker lives for one reading and holds one recognition model); dispose tensors, close `ImageBitmap`, and reset temporary canvases (`width = 0; height = 0`).
 4. **Dev `/ort/` middleware (`vite.config.ts`):** Keep `serveOrtPublicPlugin` intact so Vite serves `static/ort/*.{mjs,wasm}` raw.
 5. **Single model cache (`cache.ts`):** OPFS preferred, Cache API fallback — no duplicate caching.
 6. **UI separation:** Svelte 5 runes only (`$props`, `$state`, `$derived`, `$effect`); no ML, cache, parser, or storage logic inside `src/lib/ui/`.
 
 ## Structure
 - **`src/lib/ui/`:** Presentation only. Camera (`CameraView`, `TopOverlay`, `BottomDock`), one component per sheet (`*Sheet`) on the shared `BottomSheet` shell (modal/docked, Escape stack, focus return), plus their forms and rows. `PreferencesSheet` holds language, recognition (food packs, Cyrillic labels), `OfflineSetup`, install help and the medical notice.
-- **`src/lib/ui/lab/`:** Sections of `ObservabilitySheet` (Labor). Hidden entry: activate the version number in the settings five times (tap or Enter/Space).
+- **`src/lib/ui/lab/`:** Sections of `ObservabilitySheet` (Labor), including the switch for the experimental label reader PP-OCR (off by default; while off, nothing of it is loaded, precached or part of the offline setup). Hidden entry: activate the version number in the settings five times (tap or Enter/Space).
 - **`src/lib/state/`:** Rune stores (`*.svelte.ts`; persistence via `persisted.svelte.ts`), `i18n.ts`, `*essages.ts` (German source text → English, Russian).
 - **`src/lib/core/`:** Framework-free logic. `be/` (calculator, amounts), `catalog/` (foods, drinks, BLS, search, `packs/`), `meal/`, `ml/` (pipeline, vision, OCR, nutrition parser, barcode, cache), `observability/`, `storage.ts`.
 - **`src/service-worker/`:** App shell precache and runtime cache (ORT, ZXing, Tesseract; refreshed by content hash). Own `tsconfig.json`, production builds only.

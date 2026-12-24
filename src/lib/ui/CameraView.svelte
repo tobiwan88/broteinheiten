@@ -2,9 +2,11 @@
 	import { untrack } from 'svelte';
 	import { estimateFoodUnits } from '#lib/core/be/calculator.ts';
 	import { FOOD_MAP } from '#lib/core/catalog/foods.ts';
-	import { captureVideoFrame } from '#lib/core/ml/image.ts';
+	import { captureSharpest, isPoorLabel } from '#lib/core/ml/frameCapture.ts';
+	import { areaBehind, type FrameHint } from '#lib/core/ml/frameQuality.ts';
 	import { Camera } from '#lib/state/camera.svelte.ts';
 	import { decimal, progressText, t } from '#lib/state/i18n.ts';
+	import { LabelGuide } from '#lib/state/labelGuide.svelte.ts';
 	import { LiveScan } from '#lib/state/liveScan.svelte.ts';
 	import { portionDefaultsStore } from '#lib/state/portionDefaults.svelte.ts';
 	import { settingsStore } from '#lib/state/settings.svelte.ts';
@@ -21,7 +23,8 @@
 		labelWanted?: boolean;
 		/** A message is on screen, which would cover the suggestions with large text */
 		hideSuggestions?: boolean;
-		onAnalyzeFile: (file: File) => void;
+		onAnalyzeFile: (file: File, secondFrame?: File) => void;
+		onLabelWanted: (wanted: boolean) => void;
 		onPickFood: (food: FoodItem, source: 'vision', confidence: number) => void;
 		onLiveBarcode: (barcode: string, format: string) => void;
 		onOpenDrinks: () => void;
@@ -35,6 +38,7 @@
 		labelWanted = false,
 		hideSuggestions = false,
 		onAnalyzeFile,
+		onLabelWanted,
 		onPickFood,
 		onLiveBarcode,
 		onOpenDrinks,
@@ -44,7 +48,19 @@
 
 	const camera = new Camera();
 	const live = new LiveScan();
+	const guide = new LabelGuide();
 
+	const LABEL_HINTS: Record<FrameHint, string> = {
+		dark: 'Zu dunkel. Mehr Licht hilft.',
+		'no-text': 'Nährwerttabelle in den Rahmen halten',
+		small: 'Schrift zu klein. Näher herangehen.',
+		blurry: 'Unscharf. Kurz stillhalten.',
+		good: 'Gut lesbar. Jetzt aufnehmen.',
+	};
+
+	let frameEl = $state<HTMLElement | null>(null);
+	/** Taking several frames for one photo */
+	let capturing = $state(false);
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let fallbackInputEl = $state<HTMLInputElement | null>(null);
 	let dragActive = $state(false);
@@ -80,14 +96,36 @@
 		});
 	}
 
+	/** Part of the camera image behind the frame on the screen. */
+	function getArea(video: HTMLVideoElement) {
+		const view = video.getBoundingClientRect();
+		return areaBehind(
+			{ width: video.videoWidth, height: video.videoHeight },
+			view,
+			frameEl?.getBoundingClientRect() ?? view
+		);
+	}
+
 	async function capturePhoto() {
-		if (!videoEl) return;
-		live.stop();
-		const file = await captureVideoFrame(videoEl);
-		// A sheet was opened or the camera was closed in the meantime
-		if (dimmed || !camera.ready) return;
-		if (file) onAnalyzeFile(file);
-		else startLiveScan();
+		if (!videoEl || capturing) return;
+		// Live recognition and guidance pause meanwhile
+		capturing = true;
+		try {
+			const shot = await captureSharpest(videoEl, getArea(videoEl));
+			// A sheet was opened or the camera was closed in the meantime
+			if (!shot || dimmed || !camera.ready) return;
+			// The first press waits for a legible label, a second one takes what there is
+			if (!guide.armed && (await isPoorLabel(shot))) {
+				if (dimmed) return;
+				if (!labelWanted) onLabelWanted(true);
+				guide.armed = true;
+				guide.hint = shot.hint;
+				return;
+			}
+			onAnalyzeFile(shot.file, shot.secondFile);
+		} finally {
+			capturing = false;
+		}
 	}
 
 	function triggerFallbackUpload() {
@@ -122,6 +160,7 @@
 		return () => {
 			camera.stop();
 			live.reset();
+			guide.reset();
 		};
 	});
 
@@ -136,9 +175,21 @@
 
 	// Live recognition pauses while a sheet covers the camera
 	$effect(() => {
-		if (!camera.ready || dimmed) return;
+		if (!camera.ready || dimmed || labelWanted || capturing) return;
 		startLiveScan();
 		return () => live.stop();
+	});
+
+	$effect(() => {
+		const video = videoEl;
+		if (!video || !camera.ready || dimmed || !labelWanted || capturing) return;
+		guide.start({ video, getArea: () => getArea(video), onReady: () => void capturePhoto() });
+		return () => guide.pause();
+	});
+
+	$effect(() => {
+		if (!labelWanted) return;
+		return () => guide.reset();
 	});
 </script>
 
@@ -175,7 +226,7 @@
 		{/if}
 
 		{#if !dimmed}
-			<div class="focus-stage">
+			<div class={['focus-stage', labelWanted && 'is-label']}>
 				{#if camera.problem}
 					<CameraProblemNotice
 						problem={camera.problem}
@@ -183,7 +234,7 @@
 						onUpload={triggerFallbackUpload}
 					/>
 				{:else}
-					<div class="focus-frame" aria-hidden="true">
+					<div bind:this={frameEl} class="focus-frame" aria-hidden="true">
 						<span class="corner corner-tl"></span>
 						<span class="corner corner-tr"></span>
 						<span class="corner corner-bl"></span>
@@ -195,7 +246,15 @@
 			{#if !camera.problem && !hideSuggestions}
 				<div class="live-anchor">
 					{#if labelWanted}
-						<span class="live-hint" role="status">{t('Nährwerttabelle fotografieren')}</span>
+						<p class="live-hint" role="status">
+							{t(capturing ? 'Kurz stillhalten…' : LABEL_HINTS[guide.hint ?? 'no-text'])}
+							{#if guide.armed && !capturing}
+								<small>{t('Das Foto folgt, sobald es lesbar ist.')}</small>
+							{/if}
+						</p>
+						<button type="button" class="live-pill" onclick={() => onLabelWanted(false)}>
+							{t('Abbrechen')}
+						</button>
 					{:else if livePills.length > 0}
 						{#each livePills as { food, confidence, estimate } (food.id)}
 							<button
@@ -229,10 +288,11 @@
 		</div>
 	{/if}
 
-	<TopOverlay onUploadFile={onAnalyzeFile} {onOpenPreferences} hidden={dimmed} />
+	<TopOverlay onUploadFile={(file) => onAnalyzeFile(file)} {onOpenPreferences} hidden={dimmed} />
 
 	<BottomDock
 		cameraReady={camera.ready}
+		labelMode={labelWanted}
 		{onOpenDrinks}
 		onCapture={capturePhoto}
 		{onOpenSearch}
@@ -317,6 +377,20 @@
 		height: min(72vw, 72dvh);
 		max-width: 440px;
 		max-height: 440px;
+	}
+
+	.is-label {
+		/* Room for the hint and the button below it */
+		padding-bottom: calc(150px + 7rem + env(safe-area-inset-bottom, 0px));
+	}
+
+	.is-label .focus-frame {
+		width: min(88vw, 520px);
+		height: 100%;
+		max-width: none;
+		max-height: 470px;
+		border-radius: 20px;
+		box-shadow: 0 0 0 100vmax rgba(var(--camera-scrim), 0.45);
 	}
 
 	.corner {
@@ -437,7 +511,9 @@
 
 	.live-hint {
 		display: inline-flex;
+		flex-direction: column;
 		align-items: center;
+		justify-content: center;
 		min-height: 38px;
 		padding: 6px 16px;
 		border-radius: var(--radius-pill);
@@ -450,6 +526,10 @@
 		font-weight: 500;
 		letter-spacing: -0.01em;
 		text-align: center;
+	}
+
+	.live-hint small {
+		font-size: 0.8rem;
 	}
 
 	.dim-scrim {
